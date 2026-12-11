@@ -1,0 +1,25 @@
+[build-system]
+requires = ["hatchling==1.27.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "tatardub"
+version = "0.0.1"
+description = "Self-hosted Russian to Tatar dubbing"
+requires-python = ">=3.12,<3.13"
+dependencies = []
+
+[project.scripts]
+tatardub = "tatardub.cli:main"
+
+[dependency-groups]
+dev = ["pytest==8.4.2", "ruff==0.14.10"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/tatardub"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
