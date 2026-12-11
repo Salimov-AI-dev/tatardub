@@ -23,6 +23,19 @@ uv run --frozen tatardub-bench --output results/my-review --accept-research-lice
 uv run --frozen pytest
 ```
 
+FFmpeg/FFprobe для следующей итерации можно установить в обычном PowerShell:
+
+```powershell
+winget install --id Gyan.FFmpeg --exact --version 9.0.1
+# Затем открыть новый терминал:
+ffmpeg -version
+ffprobe -version
+```
+
+Это команда для пользователя, она в этой итерации не выполнялась. Пакет:
+[winget manifest](https://github.com/microsoft/winget-pkgs/tree/master/manifests/g/Gyan/FFmpeg).
+Сборку FFmpeg и её лицензионные опции проверить отдельно перед распространением.
+
 Изолированный Linux CPU test: из `tatardub-infra` выполнить
 `docker compose -f compose.cpu-test.yml run --build --rm core-tests`.
 В обычной Codex sandbox Docker daemon/сеть могут быть недоступны; не путать это с

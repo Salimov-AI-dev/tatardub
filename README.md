@@ -13,7 +13,8 @@ uv run --frozen tatardub probe C:\path\clip.mp4
 uv run --frozen pytest
 ```
 
-Для probe требуется FFprobe. Альтернатива — контейнер в `../tatardub-infra`.
+Для probe требуется отдельно установить FFprobe; контейнер в `../tatardub-infra`
+сейчас выполняет только unit-тесты и FFprobe не содержит.
 Пошаговое развитие: [ROADMAP](docs/ROADMAP.md). Текущее состояние:
 [PROJECT_STATUS](PROJECT_STATUS.md). Первый просмотр: [REVIEW](docs/REVIEW.md).
 
