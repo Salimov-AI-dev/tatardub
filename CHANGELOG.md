@@ -1,5 +1,11 @@
 # Changelog
 
+## Laboratory iteration 0.0.4 — 2026-12-11 (in progress)
+
+Recorded the owner's baseline-Albina decision and deferred prosody work. Documented
+the pinned local NLLB/Qwen dialogue evaluation and its research/public-use boundary.
+Model downloads and actual inference are still in progress; quality is unconfirmed.
+
 ## Laboratory iteration 0.0.3 — 2026-12-11
 
 Recorded Silero's overall owner rating 9/10 and Albina as the preferred voice.
