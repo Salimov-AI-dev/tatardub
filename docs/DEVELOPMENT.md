@@ -19,9 +19,13 @@ uv run --project tatardub --frozen ruff check tatardub/src tatardub/tests
 cd 'C:\Users\abrah\Desktop\Tatar Dub\tatardub-lab'
 $env:HF_HOME = Join-Path (Get-Location) '.cache/huggingface'
 uv sync --frozen --python 3.12.12
-uv run --frozen tatardub-bench --output results/my-review --accept-research-license
+uv run --frozen python scripts/fetch_silero.py
+uv run --frozen tatardub-compare --output results/my-review
 uv run --frozen pytest
 ```
+
+Актуальные лабораторные инструкции: `../tatardub-lab/README.md`. Старый MMS runner
+теперь блокирует тексты с потерей букв; не использовать его для нового дубляжа.
 
 FFmpeg/FFprobe для следующей итерации можно установить в обычном PowerShell:
 
