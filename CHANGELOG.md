@@ -1,5 +1,12 @@
 # Changelog
 
+## Laboratory iteration 0.0.3 — 2026-12-11
+
+Recorded Silero's overall owner rating 9/10 and Albina as the preferred voice.
+Documented a bounded short-phrase prosody experiment: 20 real WAVs, eight unchanged
+baseline/control files, 71 passing lab tests. Default settings remain unchanged;
+new naturalness variants await listening review. Core package remains 0.0.1.
+
 ## Laboratory iteration 0.0.2 — 2026-12-11
 
 Recorded the owner's MMS review and the tokenizer root cause; documented Silero
