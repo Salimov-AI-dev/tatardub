@@ -1,5 +1,10 @@
 # Changelog
 
+## Laboratory 0.0.4 follow-up — 2026-12-16
+
+Recorded the owner's five preferences for A, the direction correction and the short
+reply issue. Documented a 13-WAV timing comparison. Public deployment remains pending.
+
 ## Laboratory iteration 0.0.4 — 2026-12-16
 
 Recorded the owner's baseline-Albina decision and deferred prosody work. Documented
