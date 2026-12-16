@@ -1,6 +1,6 @@
 # API
 
-## Локальная студия 0.1.0a1
+## Локальная студия 0.1.0a2
 
 Базовый адрес `http://127.0.0.1:8765`. Сеанс задаёт cookie td_owner.
 Для изменений требуется заголовок `X-TatarDub: local`.
@@ -9,8 +9,15 @@
 - `POST /api/clips` принимает бинарное тело файла потоком. Для встроенной сцены
   используется `?sample=true`. В ответе идентификатор, длительность и дорожки.
 - `POST /api/clips/{id}/start` принимает JSON с полями track, background
-  (номер потока или null), speakers (0 для авто, 1–6 вручную), consent (true).
+  (номер отдельного потока без речи или null для автоматического разделения),
+  speakers (0 для авто, 1–6 вручную), consent (true).
 - `GET /api/clips/{id}` возвращает этап, прогресс, реплики и результат.
+  В отчёте schema 2: `background_mode` (для веба `mdx-voc-ft` или `dedicated`),
+  `background_gain`, при разделении `chunks_done` и `chunks_total`. В `turns`
+  есть `words` с таймкодами, `tempo` (коэффициент atempo), опциональный
+  `synthesis_rate` и `hold`. Поле `hold.extra` — запрос в секундах, `hold.applied`
+  — фактическое удлинение при синтезе, отсутствует при нехватке времени.
+  `hold.index` отсчитывается от нуля по `spoken_tt`, не по тексту субтитров.
 - `GET /api/clips/{id}/file/{name}` отдаёт input, dub.mp4, dub.wav,
   subtitles.srt или progress.json текущего владельца.
 - `DELETE /api/clips/{id}` останавливает задачу и удаляет локальную копию.

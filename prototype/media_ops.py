@@ -11,7 +11,8 @@ import soundfile as sf
 from tatardub.media import parse_probe
 
 from fetch import CACHE
-from voices import RATE
+from separation import MIX_RATE
+from voices import RATE, resample
 
 MAX_BYTES = 400 * 1024**2
 MAX_DURATION = 90
@@ -85,7 +86,9 @@ def inspect_clip(path: Path) -> dict:
     }
 
 
-def decode(path: Path, index: int, duration: float, channels: int = 1) -> np.ndarray:
+def decode(
+    path: Path, index: int, duration: float, channels: int = 1, *, rate: int = RATE
+) -> np.ndarray:
     data = invoke(
         [
             *INPUT,
@@ -103,15 +106,15 @@ def decode(path: Path, index: int, duration: float, channels: int = 1) -> np.nda
             "-ac",
             str(channels),
             "-ar",
-            str(RATE),
+            str(rate),
             "-f",
             "f32le",
             "pipe:1",
         ]
     )
     samples = np.frombuffer(data, dtype="<f4").reshape(-1, channels)
-    n = round(duration * RATE)
-    if len(samples) < RATE // 2 or not np.isfinite(samples).all():
+    n = round(duration * rate)
+    if len(samples) < rate // 2 or not np.isfinite(samples).all():
         raise ValueError("Аудиодорожка слишком короткая или повреждена.")
     wave = np.pad(samples[:n], ((0, max(0, n - len(samples))), (0, 0)))
     return wave[:, 0] if channels == 1 else wave
@@ -166,6 +169,33 @@ def timestamp(seconds: float) -> str:
     return f"{minutes // 60:02}:{minutes % 60:02}:{sec:02},{ms:03}"
 
 
+def trim_padding(wave: np.ndarray) -> np.ndarray:
+    """Keep quiet onsets and releases. Discard only excess silence at the edges."""
+    active = np.flatnonzero(np.abs(wave) > np.max(np.abs(wave)) * 0.006)
+    if not len(active):
+        raise ValueError("Синтезатор вернул тишину.")
+    return wave[max(0, active[0] - round(0.06 * RATE)) : active[-1] + 1 + round(0.09 * RATE)]
+
+
+def capacity(turns: list[dict], i: int, duration: float) -> int:
+    turn = turns[i]
+    deadline = round(duration * RATE)
+    if i + 1 < len(turns):
+        deadline = round(turns[i + 1]["start"] * RATE) - round(0.04 * RATE)
+    return min(deadline, round((turn["end"] + 0.65) * RATE)) - round(turn["start"] * RATE)
+
+
+def match_levels(speech: np.ndarray, bed: np.ndarray) -> tuple[np.ndarray, float]:
+    """Match the original balance to the normalized Tatar dialogue, with bounded gain."""
+    block = MIX_RATE // 10
+    windows = speech[: len(speech) // block * block].reshape(-1, block)
+    rms = np.sqrt(np.mean(windows**2, axis=1))
+    level = float(np.percentile(rms, 90))
+    peak_bed = float(np.percentile(np.abs(bed), 99.5))
+    gain = min(12.0, 0.118 / max(0.003, level), 0.32 / max(0.003, peak_bed))
+    return bed * gain, round(gain, 3)
+
+
 def assemble(
     folder: Path,
     src: Path,
@@ -179,25 +209,25 @@ def assemble(
     captions = []
     for i, (turn, wave) in enumerate(zip(turns, audio, strict=True)):
         start = round(turn["start"] * RATE)
-        end = round(turns[i + 1]["start"] * RATE) - int(0.04 * RATE) if i + 1 < len(turns) else n
-        target = min(end, round((turn["end"] + 0.55) * RATE))
-        wave, speed = fit(wave, target - start)
+        if len(wave) > capacity(turns, i, info["duration"]):
+            raise ValueError("Реплика выходит за пределы интервала.")
         finish = start + len(wave)
         level = max(1e-6, float(np.sqrt(np.mean(wave**2))))
         gain = min(0.12 / level, 0.95 / max(float(np.max(np.abs(wave))), 1e-6))
         mix[start:finish] += wave * gain
-        turn.update(
-            tempo=round(speed, 3), audio_end=round(finish / RATE, 3), timing_warning=speed > 1.35
-        )
+        turn.update(audio_end=round(finish / RATE, 3))
         captions.append(
             f"{i + 1}\n{timestamp(turn['start'])} --> {timestamp(finish / RATE)}\n{turn['tt']}\n"
         )
     if bed is not None:
-        mix = mix[:, None] + bed * 0.65
+        # Keep the music and effects at 44.1 kHz throughout the mix.
+        n_out = len(bed)
+        voice = resample(mix, RATE, MIX_RATE)
+        mix = np.pad(voice[:n_out], (0, max(0, n_out - len(voice))))[:, None] + bed
     mix *= min(1.0, 0.97 / (float(np.max(np.abs(mix))) + 1e-6))
     if np.max(np.abs(mix)) < 0.001:
         raise ValueError("Получилась пустая звуковая дорожка.")
-    sf.write(folder / "dub.wav", mix, RATE, subtype="PCM_16")
+    sf.write(folder / "dub.wav", mix, MIX_RATE if bed is not None else RATE, subtype="PCM_16")
     (folder / "subtitles.srt").write_text("\n".join(captions), encoding="utf-8-sig")
     video = (
         ["-c:v", "copy"]

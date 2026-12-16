@@ -7,6 +7,7 @@ import json
 import os
 import re
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 os.environ.update(HF_HUB_OFFLINE="1", TRANSFORMERS_OFFLINE="1", HF_HUB_DISABLE_TELEMETRY="1")
@@ -18,8 +19,10 @@ from tatardub_lab.silero import SAMPLE_RATE, SileroTTS
 from tatardub_lab.translate_benchmark import NllbTranslator
 from tatardub_lab.translation import translation_warnings
 
-from fetch import CACHE, MODELS, verify
-from media_ops import assemble, decode, inspect_clip
+from fetch import CACHE, MODELS, SEPARATORS, verify
+from media_ops import assemble, capacity, decode, fit, inspect_clip, match_levels, trim_padding
+from prosody import suggest_hold
+from separation import MIX_RATE, isolate
 from voices import RATE, OpenVoice, SpeakerEncoder, cluster, fundamental, reference_audio, resample
 
 LAB = Path(__file__).resolve().parents[2] / "tatardub-lab"
@@ -30,6 +33,7 @@ def group_words(words: list[tuple], duration: float) -> list[dict]:
     for start, end, text in words:
         if not text.strip() or end <= start or start >= duration:
             continue
+        word = {"start": max(0, start), "end": min(duration, end), "text": text.strip()}
         if groups:
             prev = groups[-1]
             gap = start - prev["end"]
@@ -37,15 +41,19 @@ def group_words(words: list[tuple], duration: float) -> list[dict]:
             stop = prev["ru"].rstrip().endswith((".", "?", "!", "…"))
             if gap < 0.42 and not (stop and length > 0.65) and length < 9:
                 prev["ru"] += text
+                prev["words"].append(word)
                 prev["end"] = min(duration, max(prev["end"], end))
                 continue
-        groups.append({"start": max(0, start), "end": min(duration, end), "ru": text.strip()})
+        groups.append(
+            {"start": max(0, start), "end": min(duration, end), "ru": text.strip(), "words": [word]}
+        )
     turns = []
     for row in groups:
         if not re.search("[А-Яа-яЁё0-9]", row["ru"]):
             continue
         if turns and row["start"] - turns[-1]["start"] < 0.4:
             turns[-1]["ru"] += " " + row["ru"]
+            turns[-1]["words"].extend(row["words"])
             turns[-1]["end"] = row["end"]
         elif duration - row["start"] > 0.2:
             turns.append(row)
@@ -56,7 +64,17 @@ def group_words(words: list[tuple], duration: float) -> list[dict]:
     return turns
 
 
-def recognize(wave: np.ndarray, duration: float) -> list[dict]:
+def plausible_segment(text: str) -> bool:
+    if re.search(r"(.)\1{7,}", text, re.IGNORECASE):
+        return False
+    return not re.match(
+        r"\s*(редактор субтитров|субтитры (создал|подготовил)|корректор\s+\w\.)",
+        text,
+        re.IGNORECASE,
+    )
+
+
+def recognize(wave: np.ndarray, duration: float, mixture: np.ndarray | None = None) -> list[dict]:
     from faster_whisper import WhisperModel
 
     model = WhisperModel(
@@ -69,7 +87,7 @@ def recognize(wave: np.ndarray, duration: float) -> list[dict]:
     segments, _ = model.transcribe(
         wave,
         language="ru",
-        beam_size=4,
+        beam_size=5,
         temperature=0.0,
         word_timestamps=True,
         condition_on_previous_text=False,
@@ -80,7 +98,56 @@ def recognize(wave: np.ndarray, duration: float) -> list[dict]:
             "min_speech_duration_ms": 150,
         },
     )
-    words = [(w.start, w.end, w.word) for s in segments for w in s.words or []]
+    words = [
+        (w.start, w.end, w.word)
+        for s in segments
+        if plausible_segment(s.text)
+        for w in s.words or []
+    ]
+    # VAD may discard an entire shout as a non-speech sound. Retry conspicuous
+    # gaps on the original mix with context, retaining only confident words.
+    if mixture is not None:
+        wave = mixture
+    retry = []
+    gaps = [(0.0, words[0][0])] if words else []
+    gaps.extend((a[1], b[0]) for a, b in zip(words, words[1:]))
+    gaps.append((words[-1][1] if words else 0.0, duration))
+    threshold = max(0.005, 0.07 * float(np.max(np.abs(wave))))
+    for left, right in gaps:
+        if right - left < (1.45 if right == duration else 2.4):
+            continue
+        gap = wave[round(left * 16000) : round(right * 16000)]
+        if not len(gap) or np.max(np.abs(gap)) < threshold:
+            continue
+        offset = max(0.0, round(min(left - 8.0, right - 14.0)))
+        region = wave[round(offset * 16000) : round((right + 2.0) * 16000)]
+        region = region * (0.85 / max(0.01, float(np.max(np.abs(region)))))
+        segments, _ = model.transcribe(
+            region,
+            language="ru",
+            beam_size=5,
+            temperature=0.0,
+            word_timestamps=True,
+            condition_on_previous_text=False,
+            vad_filter=False,
+        )
+        for segment in segments:
+            if (
+                segment.avg_logprob < -0.85
+                or segment.no_speech_prob > 0.75
+                or not plausible_segment(segment.text)
+            ):
+                continue
+            for w in segment.words or []:
+                mid = offset + (w.start + w.end) * 0.5
+                if left + 0.05 < mid < right - 0.05 and w.probability > 0.35:
+                    retry.append((max(left, offset + w.start), min(right, offset + w.end), w.word))
+    words = sorted(words + retry, key=lambda w: w[0])
+    # Either pass may prefix actual speech with an incomplete music caption.
+    if words and words[0][2].strip() in {"ДИНАМИЧНАЯ", "ТРЕВОЖНАЯ", "СПОКОЙНАЯ"}:
+        words = words[1:]
+        if words and words[0][2].strip().startswith("МУЗЫКА"):
+            words = words[1:]
     return group_words(words, duration)
 
 
@@ -96,6 +163,31 @@ def identify(wave: np.ndarray, turns: list[dict], count: int) -> dict:
     parts = [sample_turn(wave, turns, i) for i in range(len(turns))]
     vectors = [encoder.embed(resample(p, RATE, 16000)) for p in parts]
     labels = cluster(vectors, count)
+    if not count:
+        # A brief interjection alone is a poor enrollment sample. Only reattach
+        # a singleton when a nearby stable voice is also acoustically plausible.
+        for i, label in enumerate(labels):
+            if labels.count(label) > 1:
+                continue
+            if (
+                0 < i < len(parts) - 1
+                and len(parts[i]) < 1.65 * RATE
+                and labels[i - 1] == labels[i + 1]
+            ):
+                if min(vectors[i] @ vectors[i - 1], vectors[i] @ vectors[i + 1]) > 0.32:
+                    labels[i] = labels[i - 1]
+                    continue
+            if len(parts[i]) >= 1.2 * RATE:
+                continue
+            candidates = [
+                (float(vectors[i] @ vectors[j]), labels[j])
+                for j in range(len(parts))
+                if abs(i - j) <= 2 and len(parts[j]) >= 1.35 * RATE and labels.count(labels[j]) >= 2
+            ]
+            if candidates and max(candidates)[0] > 0.32:
+                labels[i] = max(candidates)[1]
+        mapping = {}
+        labels = [mapping.setdefault(v, len(mapping) + 1) for v in labels]
     for t, label in zip(turns, labels, strict=True):
         t["speaker"] = label
     return {
@@ -122,7 +214,7 @@ def translate(turns: list[dict]) -> None:
         translator.close()
 
 
-def speech(turns: list[dict], refs: dict) -> list[np.ndarray]:
+def speech(turns: list[dict], refs: dict, duration: float | None = None) -> list[np.ndarray]:
     import torch
 
     torch.set_num_threads(4)
@@ -133,15 +225,37 @@ def speech(turns: list[dict], refs: dict) -> list[np.ndarray]:
         for k, ref in refs.items()
     }
     waves = []
-    for turn in turns:
+    for i, turn in enumerate(turns):
         turn["carrier"] = voices[turn["speaker"]]
         wave, text = tts.synthesize(turn["tt"], turn["carrier"])
         turn["spoken_tt"] = text
-        waves.append(resample(wave, SAMPLE_RATE, RATE))
+        clean = trim_padding(resample(wave, SAMPLE_RATE, RATE))
+        if duration is not None:
+            room = capacity(turns, i, duration) / RATE
+            if hint := turn.get("hold"):
+                extra = float(min(hint["extra"], room - len(clean) / RATE - 0.05))
+                if extra >= 0.08:
+                    extended, _ = tts.synthesize(
+                        turn["tt"], turn["carrier"], hold=(hint["index"], extra)
+                    )
+                    hint["applied"] = round((len(extended) - len(wave)) / SAMPLE_RATE, 4)
+                    clean = trim_padding(resample(extended, SAMPLE_RATE, RATE))
+            if len(clean) > room * RATE * 1.15 and not (hint and hint.get("applied")):
+                # Ask the acoustic model for a quicker articulation before
+                # time compression. Exempt the deferred short-reply experiment.
+                if text.rstrip("!.,?") not in {"юк", "әйе"}:
+                    quicker, _ = tts.synthesize(turn["tt"], turn["carrier"], speech_rate=1.1)
+                    fast = trim_padding(resample(quicker, SAMPLE_RATE, RATE))
+                    if len(fast) < len(clean):
+                        turn["synthesis_rate"] = 1.1
+                        clean = fast
+        waves.append(clean)
     return waves
 
 
-def transfer(turns: list[dict], refs: dict, raw: list[np.ndarray]) -> list[np.ndarray]:
+def transfer(
+    turns: list[dict], refs: dict, raw: list[np.ndarray], duration: float
+) -> list[np.ndarray]:
     converter = OpenVoice()
     targets = {k: converter.embed(ref) for k, ref in refs.items()}
     carriers = {t["carrier"] for t in turns}
@@ -152,12 +266,50 @@ def transfer(turns: list[dict], refs: dict, raw: list[np.ndarray]) -> list[np.nd
         for name in carriers
     }
     converted = []
-    for turn, wave in zip(turns, raw, strict=True):
+    for i, (turn, wave) in enumerate(zip(turns, raw, strict=True)):
+        # Convert the final cadence, so time compression never operates on
+        # the cloned timbre. The pinned converter rounds down to a 256-sample hop.
+        turn["raw_speech_seconds"] = round(len(wave) / RATE, 3)
+        wave, speed = fit(wave, capacity(turns, i, duration))
         output = converter.convert(wave, sources[turn["carrier"]], targets[turn["speaker"]])
         turn["voice_model"] = "OpenVoice V2"
-        turn["raw_speech_seconds"] = round(len(output) / RATE, 3)
+        turn.update(tempo=round(speed, 3), timing_warning=speed > 1.35)
         converted.append(output)
     return converted
+
+
+def render(
+    path: Path,
+    folder: Path,
+    info: dict,
+    report: dict,
+    original: np.ndarray,
+    bed: np.ndarray,
+    stage: Callable[[str, int], None],
+) -> None:
+    """Run downstream providers on the selected speech and 44.1 kHz stereo bed."""
+    duration = info["duration"]
+    stage("recognize", 52)
+    mix = decode(path, report["track"], duration)
+    turns = recognize(resample(original, RATE, 16000), duration, resample(mix, RATE, 16000))
+    report["turns"] = turns
+    stage("speakers", 60)
+    refs = identify(original, turns, report["speaker_request"])
+    report["voices"] = [{"speaker": k, "seconds": round(len(w) / RATE, 2)} for k, w in refs.items()]
+    stage("translate", 65)
+    translate(turns)
+    for turn in turns:
+        if hint := suggest_hold(turn, mix):
+            turn["hold"] = hint
+    stage("speech", 80)
+    raw = speech(turns, refs, duration)
+    stage("transfer", 90)
+    audio = transfer(turns, refs, raw, duration)
+    del refs, raw
+    stage("export", 96)
+    assemble(folder, path, info, turns, audio, bed)
+    report.update(status="completed", output_bytes=(folder / "dub.mp4").stat().st_size)
+    stage("done", 100)
 
 
 def run(
@@ -168,13 +320,14 @@ def run(
     speakers: int,
     consent: bool,
     research: bool,
+    separator: str = "mdx-voc-ft",
 ) -> dict:
     if not consent or not research:
         raise ValueError("Нужно подтверждение прав на голоса и режима исследования.")
     started = time.perf_counter()
     prev = started
     report = {
-        "schema": 1,
+        "schema": 2,
         "status": "processing",
         "stages": {},
         "device": "cpu",
@@ -201,6 +354,17 @@ def run(
         print(percent, name, flush=True)
         gc.collect()
 
+    def chunk(done: int, total: int) -> None:
+        report.update(
+            chunks_done=done,
+            chunks_total=total,
+            progress=5 + round(45 * done / total),
+            elapsed=round(time.perf_counter() - started, 3),
+            peak_rss=memory.peak,
+        )
+        atomic_json(folder / "progress.json", report)
+        print("separate", done, total, flush=True)
+
     with memory:
         stage("prepare", 2)
         info = inspect_clip(path)
@@ -220,30 +384,25 @@ def run(
                 background=background,
             )
         for model, (_, files) in MODELS.items():
+            if model in SEPARATORS.values() and (
+                background is not None or model != SEPARATORS[separator]
+            ):
+                continue
             for name, (size, digest) in files.items():
                 verify(CACHE / model.split("/")[-1] / Path(name).name, size, digest)
-        original = decode(path, track, info["duration"])
-        stage("recognize", 10)
-        turns = recognize(resample(original, RATE, 16000), info["duration"])
-        report["turns"] = turns
-        stage("speakers", 30)
-        refs = identify(original, turns, speakers)
-        del original
-        report["voices"] = [
-            {"speaker": k, "seconds": round(len(w) / RATE, 2)} for k, w in refs.items()
-        ]
-        stage("translate", 40)
-        translate(turns)
-        stage("speech", 63)
-        raw = speech(turns, refs)
-        stage("transfer", 75)
-        audio = transfer(turns, refs, raw)
-        del refs, raw
-        stage("export", 91)
-        bed = decode(path, background, info["duration"], 2) if background is not None else None
-        assemble(folder, path, info, turns, audio, bed)
-        report.update(status="completed", output_bytes=(folder / "dub.mp4").stat().st_size)
-        stage("done", 100)
+        if background is None:
+            report["background_mode"] = separator
+            stage("separate", 5)
+            voice, bed = isolate(
+                decode(path, track, info["duration"], 2, rate=MIX_RATE), separator, chunk
+            )
+            bed, report["background_gain"] = match_levels(voice, bed)
+            original = resample(voice, MIX_RATE, RATE)
+        else:
+            report.update(background_mode="dedicated", background_gain=0.65)
+            bed = decode(path, background, info["duration"], 2, rate=MIX_RATE) * 0.65
+            original = decode(path, track, info["duration"])
+        render(path, folder, info, report, original, bed, stage)
     return report
 
 
@@ -254,6 +413,7 @@ def main() -> None:
     parser.add_argument("--speakers", type=int, choices=range(7), default=0)
     parser.add_argument("--track", type=int)
     parser.add_argument("--background", type=int)
+    parser.add_argument("--separator", choices=tuple(SEPARATORS), default="mdx-voc-ft")
     parser.add_argument("--voice-consent", action="store_true", required=True)
     parser.add_argument("--private-research", action="store_true", required=True)
     opts = parser.parse_args()
@@ -267,6 +427,7 @@ def main() -> None:
             opts.speakers,
             opts.voice_consent,
             opts.private_research,
+            opts.separator,
         )
     except Exception as e:
         path = opts.out / "progress.json"

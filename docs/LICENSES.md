@@ -3,6 +3,21 @@
 Предварительная техническая проверка; это не завершённый юридический аудит.
 В public production пока не допущена ни одна модель.
 
+Разделение звука в 0.1.0a2 (17 декабря 2026 года): дополнительно 74 083 225 байт,
+ревизии, размер и SHA-256 в [fetch.py](../prototype/fetch.py).
+
+- [Зеркало MDX](https://huggingface.co/aaatmy/uvr-mdx-net-onnx) относит именно
+  `UVR-MDX-NET-Voc_FT.onnx` к MIT и указывает авторов Anjok07 и aufr33.
+  [Актуальное пояснение UVR](https://github.com/Anjok07/ultimatevocalremovergui#license)
+  ограничивает лицензию кода самим кодом. До публичного использования нужны
+  подтверждение условий конкретных весов и проверка данных обучения.
+- [TIGER-DnR](https://huggingface.co/JusperLee/TIGER-DnR) и
+  [ONNX INT8 от audiojs](https://huggingface.co/audiojs/tiger-dnr) указывают
+  Apache-2.0 для весов. Экспорт объединяет три сети и меняет представление весов.
+  Не завершена проверка лицензий записей Divide and Remaster v1 (FMA, FSD50K).
+
+Обе модели используются только для локального исследования.
+
 Для локального прототипа 0.1.0a1 манифест файлов и хешей в
 [fetch.py](../prototype/fetch.py). Новые веса занимают около 644 МБ.
 Карточки [Whisper Small CT2](https://huggingface.co/Systran/faster-whisper-small)

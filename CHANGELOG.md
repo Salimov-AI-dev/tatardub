@@ -1,5 +1,14 @@
 # Changelog
 
+## Local prototype 0.1.0a2 — 2026-12-17
+
+Keep stereo music and effects from a single track with local MDX Voc_FT separation,
+prefer an explicit background and support TIGER-DnR for CLI comparisons. Retry
+missed speech, reuse nearby plausible speaker groups for isolated short turns,
+fit cadence before OpenVoice and extend a single vowel in elongated exclamations.
+Expose separation progress and actual holds in the studio. Checked both HTTP
+paths with the 31 s sample and rendered a permitted 67 s clip for listening review.
+
 ## Local prototype 0.1.0a1 — 2026-12-16
 
 Added a loopback React/FastAPI studio and CLI for short clips. Integrated real

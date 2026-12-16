@@ -42,6 +42,7 @@ type Line = {
   ru: string;
   tt?: string;
   timing_warning?: boolean;
+  hold?: { vowel: string; applied?: number };
 };
 type Progress = {
   meta: Meta;
@@ -52,9 +53,13 @@ type Progress = {
   voices?: { speaker: number; seconds: number }[];
   turns?: Line[];
   elapsed?: number;
+  chunks_done?: number;
+  chunks_total?: number;
+  background_mode?: "tiger-dnr" | "mdx-voc-ft" | "dedicated";
 };
 const stages: Record<string, string> = {
   prepare: "Проверяем видео и модели",
+  separate: "Отделяем речь от музыки и эффектов",
   recognize: "Распознаём русскую речь",
   speakers: "Различаем голоса",
   translate: "Переводим на татарский",
@@ -390,6 +395,13 @@ function App() {
                   Голосов — {job.voices?.length}. Реплик — {job.turns?.length}.
                   Обработка заняла {stamp(job.elapsed || 0)}.
                 </p>
+                {job.background_mode && (
+                  <p>
+                    {job.background_mode !== "dedicated"
+                      ? "Музыка и эффекты выделены из общей дорожки."
+                      : "Фон взят с отдельной дорожки."}
+                  </p>
+                )}
                 <a
                   className="cta"
                   href={file("dub.mp4")}
@@ -423,6 +435,11 @@ function App() {
                 </h2>
                 <progress max={100} value={job?.progress ?? 0} />
                 <b>{job?.stage ? stages[job.stage] : "Запускаем обработчик"}</b>
+                {job?.stage === "separate" && job.chunks_total && (
+                  <p>
+                    Готово фрагментов — {job.chunks_done} из {job.chunks_total}
+                  </p>
+                )}
                 <p>
                   Вкладку можно обновить. Оставьте локальный сервер включённым
                   до завершения.
@@ -491,7 +508,7 @@ function App() {
                           value={bed}
                           onChange={(e) => setBed(Number(e.target.value))}
                         >
-                          <option value={-1}>Без фона</option>
+                          <option value={-1}>Выделить автоматически</option>
                           {clip.tracks
                             .filter((t) => t.index !== track)
                             .map((t) => (
@@ -506,7 +523,7 @@ function App() {
                 )}
                 <small>
                   {bed === -1
-                    ? "Без отдельной дорожки музыки и эффектов оригинальный звук будет заменён целиком."
+                    ? "Музыку и эффекты выделим из русской дорожки. На процессоре это займёт дополнительное время. Могут остаться отголоски речи."
                     : "Убедитесь, что на дорожке фона нет русских реплик."}
                 </small>
                 {!clip?.sample ? (
@@ -558,6 +575,12 @@ function App() {
                 <span>
                   <small>{t.ru}</small>
                   <b lang="tt">{t.tt}</b>
+                  {t.hold?.applied && (
+                    <small>
+                      Гласная «{t.hold.vowel}» удлинена на{" "}
+                      {Math.round(t.hold.applied * 1000)} мс
+                    </small>
+                  )}
                   {t.timing_warning && <em>Сильное ускорение</em>}
                 </span>
                 <Play size={15} />

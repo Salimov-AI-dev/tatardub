@@ -9,7 +9,26 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CACHE = ROOT / ".cache" / "dub"
+SEPARATORS = {"tiger-dnr": "audiojs/tiger-dnr", "mdx-voc-ft": "aaatmy/uvr-mdx-net-onnx"}
 MODELS = {
+    SEPARATORS["mdx-voc-ft"]: (
+        "1d1cf7c799e578a6ba1167c6ecbb010fe4c92649",
+        {
+            "UVR-MDX-NET-Voc_FT.onnx": (
+                66762490,
+                "534b2070fcc7df514b13ef660dc8cbb328679c2374d04354a5c42bb14ecce111",
+            )
+        },
+    ),
+    SEPARATORS["tiger-dnr"]: (
+        "65072a210374cac07ea2ac30a85a4a0b7c71a652",
+        {
+            "tiger.int8.onnx": (
+                7320735,
+                "2189859ac7e89cf4d9d284c6f393e737aaa2b3233ed7ee424ad622012bce7bca",
+            )
+        },
+    ),
     "Systran/faster-whisper-small": (
         "536b0662742c02347bc0e980a01041f333bce120",
         {
