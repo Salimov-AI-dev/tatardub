@@ -1,5 +1,13 @@
 # Changelog
 
+## Local prototype 0.1.0a1 — 2026-12-16
+
+Added a loopback React/FastAPI studio and CLI for short clips. Integrated real
+Whisper Small, WeSpeaker, sentence-level NLLB, Silero, reference-conditioned
+OpenVoice V2, FFmpeg timing and export. Tested a 31 s original two-voice sample
+with and without an isolated music stem. Verified browser playback and API downloads.
+This is a private research build. No public deployment or human similarity rating.
+
 ## Laboratory 0.0.4 follow-up — 2026-12-16
 
 Recorded the owner's five preferences for A, the direction correction and the short

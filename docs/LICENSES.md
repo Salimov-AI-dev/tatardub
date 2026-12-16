@@ -3,6 +3,18 @@
 Предварительная техническая проверка; это не завершённый юридический аудит.
 В public production пока не допущена ни одна модель.
 
+Для локального прототипа 0.1.0a1 манифест файлов и хешей в
+[fetch.py](../prototype/fetch.py). Новые веса занимают около 644 МБ.
+Карточки [Whisper Small CT2](https://huggingface.co/Systran/faster-whisper-small)
+и [OpenVoice V2 ONNX](https://huggingface.co/OpenVoiceOS-Model-Exports/openvoice-v2)
+указывают MIT. Проверены [исходный OpenVoice](https://github.com/myshell-ai/OpenVoice),
+[WeSpeaker](https://huggingface.co/pyannote/wespeaker-voxceleb-resnet34-LM)
+и [ONNX-экспорт](https://huggingface.co/onnx-community/wespeaker-voxceleb-resnet34-LM)
+с пометкой CC BY 4.0 для модели говорящих. Права на актёрские голоса устанавливаются отдельно.
+Зафиксированная [сборка FFmpeg](https://github.com/GyanD/codexffmpeg/releases/tag/9.0.1)
+с libx264 не распространяется в Git. Перед упаковкой для третьих лиц потребуется
+проверка условий распространения конкретной сборки и кодеков.
+
 Итерация 0.0.4: локальный перевод NLLB-600M (CC-BY-NC-4.0, research-only) сравнивается
 с Qwen3.5-4B Q4_K_M (базовые веса и GGUF карточка: Apache-2.0). llama.cpp — MIT,
 hf-xet — Apache-2.0. Точные файлы/хеши и ссылки: TRANSLATION_QUALITY.md и manifests
