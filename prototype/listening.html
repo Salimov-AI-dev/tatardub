@@ -26,25 +26,26 @@ nav .rated:not([aria-pressed=true]){color:var(--mint);border-color:#41826d}
 section{padding:clamp(15px,3vw,26px);border:1px solid var(--line);background:#171d2b;border-radius:22px}
 #where{color:var(--mint);font-size:14px;font-weight:600}
 h2{font-size:clamp(19px,3vw,24px);margin:7px 0 18px;min-height:2.7em;font-weight:600}
-.listen{display:grid;grid-template-columns:1.55fr 1fr 1fr 1fr;gap:8px}
+.listen{display:grid;grid-template-columns:1.55fr repeat(var(--choices),1fr);gap:8px}
 .listen button{padding:15px 3px;text-align:center;min-height:66px;font-weight:600}
 .listen button:first-child{background:#153633;color:var(--mint)}
 .listen button.live{border-color:var(--mint);box-shadow:0 0 0 1px var(--mint)}
 #bar{height:4px;background:var(--line);margin:14px 0 8px;border-radius:6px;overflow:hidden}
 #bar div{height:100%;width:0;background:var(--mint)}
 #all{border:0;background:transparent;color:var(--mint);padding:4px 0;margin:0}
+form .row{align-items:flex-end}
 form{margin-top:16px;border-top:1px solid var(--line);padding-top:17px}
-label{flex:1;min-width:180px;font-size:14px;color:var(--dim)}
+label{flex:1;min-width:min(100%,160px);font-size:14px;color:var(--dim)}
 select,input,textarea{display:block;width:100%;margin:7px 0 12px;color:#fff}
 .pager{margin:18px 0 12px}
 #result{min-height:165px;resize:vertical;font-size:15px}
 details{margin-top:20px}
 summary{font-size:17px;font-weight:600}
-@media(max-width:500px){.listen{grid-template-columns:repeat(3,1fr)}.listen button:first-child{grid-column:span 3}.listen button{min-height:50px;padding:10px}.pager button{flex:1;font-size:14px}}
+@media(max-width:500px){.listen{grid-template-columns:repeat(var(--choices),1fr)}.listen button:first-child{grid-column:1/-1}.listen button{min-height:50px;padding:10px}.pager button{flex:1;font-size:14px}}
 </style>
 <header><b><i>▥</i>TatarDub</b><small id="counter"></small></header>
 <h1>Кто звучит как в оригинале?</h1>
-<p>Сравните три татарские записи с русской. Слушайте тембр и манеру речи. Буквы A, B и C перемешаны заново для каждой реплики.</p>
+<p id="instructions"></p>
 <nav id="tabs" aria-label="Реплики"></nav>
 <section>
 <div id="where"></div><h2 lang="tt" id="phrase"></h2>
@@ -52,11 +53,11 @@ summary{font-size:17px;font-weight:600}
 <div id="bar"><div id="fill"></div></div>
 <div class="row"><button id="all">▶ Слушать подряд</button><small id="status" role="status"></small></div>
 <form autocomplete="off" onsubmit="return false">
-<div class="row">
+<div class="row" id="scores">
 <label>Самый похожий голос<select id="pick">
-<option value="">Выберите</option><option>A</option><option>B</option><option>C</option><option>Ни один</option><option>Затрудняюсь</option>
+<option value="">Выберите</option>
 </select></label>
-<label>Сходство лучшего из трёх<select id="rating"><option value="">Не оценено</option></select></label>
+
 </div>
 <label>Произношение и эмоции · по желанию<input id="note" maxlength="250" placeholder="Например, у B теряются окончания"></label>
 </form>
@@ -69,10 +70,23 @@ summary{font-size:17px;font-weight:600}
 <p><small>Записи открываются локально. До закрытия страницы скопируйте оценки в чат.</small></p>
 <script>
 const cases=__CASES__, el=id=>document.getElementById(id);
-const votes=cases.map(()=>({pick:"",rating:"",note:""}));
-const names=["Оригинал","A","B","C"];
+const duel=cases[0].audio.length===3;
+const choices=duel?["A","B"]:["A","B","C"], names=["Оригинал",...choices];
+el("player").style.setProperty("--choices",choices.length);
+el("instructions").textContent=duel
+ ?"Сначала послушайте русский оригинал, затем A и B. Оцените сходство каждого голоса с оригиналом. Порядок вариантов меняется от реплики к реплике."
+ :"Сравните три татарские записи с русской. Слушайте тембр и манеру речи. Буквы A, B и C перемешаны заново для каждой реплики.";
+for(const option of [...choices,"Ни один","Затрудняюсь"])el("pick").add(new Option(option));
+const ratings=duel?{ratingA:"Сходство A",ratingB:"Сходство B"}:{rating:"Сходство лучшего из трёх"};
+for(const [id,title] of Object.entries(ratings)){
+ const label=document.createElement("label"), field=document.createElement("select");
+ field.id=id;field.add(new Option("Не оценено",""));
+ for(let n=10;n>=1;n--)field.add(new Option(n+" из 10",String(n)));
+ label.append(title,field);el("scores").append(label)
+}
+const votes=cases.map(()=>Object.fromEntries(["pick",...Object.keys(ratings),"note"].map(key=>[key,""])));
+const rated=v=>v.pick||Object.keys(ratings).some(k=>v[k]);
 let idx=0, sound=null, timer=null, list=[];
-for(let n=10;n>=1;n--)el("rating").add(new Option(n+" из 10",String(n)));
 function resetAudio(){
  clearTimeout(timer);
  if(sound){sound.onended=null;sound.ontimeupdate=null;sound.pause();sound=null}
@@ -99,15 +113,15 @@ names.forEach((v,i)=>{
  b.onclick=()=>{const was=b.className;resetAudio();if(!was){list=[i];play()}};
  el("player").append(b)
 });
-el("all").onclick=()=>{const active=sound;resetAudio();if(!active){list=[0,1,2,3];play()}};
+el("all").onclick=()=>{const active=sound;resetAudio();if(!active){list=names.map((_,i)=>i);play()}};
 cases.forEach((v,i)=>{
  const b=document.createElement("button");
  b.textContent=i+1;b.onclick=()=>select(i);el("tabs").append(b)
 });
 function update(){
- el("counter").textContent="Выбрано "+votes.filter(v=>v.pick).length+" из "+cases.length;
- el("result").value=votes.map((v,i)=>[i+1,v.pick||"—",v.rating?v.rating+"/10":"",v.note].filter(Boolean).join(" · ")).join("\n");
- [...el("tabs").children].forEach((b,i)=>{b.className=votes[i].pick?"rated":"";b.setAttribute("aria-pressed",i===idx)});
+ el("counter").textContent="Оценено "+votes.filter(rated).length+" из "+cases.length;
+ el("result").value=votes.map((v,i)=>[i+1,v.pick||"—",...Object.keys(ratings).map(k=>v[k]?(duel?k.slice(-1)+" ":"")+v[k]+"/10":""),v.note].filter(Boolean).join(" · ")).join("\n");
+ [...el("tabs").children].forEach((b,i)=>{b.className=rated(votes[i])?"rated":"";b.setAttribute("aria-pressed",i===idx)});
  el("copied").textContent="";
 }
 function select(i){

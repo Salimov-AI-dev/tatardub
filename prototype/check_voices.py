@@ -1,7 +1,6 @@
 """Compare role matches to held-out originals. No voice embeddings are exported."""
 
 import argparse
-import json
 from pathlib import Path
 
 import numpy as np
@@ -11,6 +10,7 @@ from tatardub_lab.benchmark import atomic_json
 from transformers import Wav2Vec2FeatureExtractor, WavLMForXVector
 
 from fetch_verifier import ROOT, verify_verifier
+from listening import checked_turns
 from voices import normalize, resample
 
 
@@ -31,15 +31,11 @@ class Verifier:
 
 
 def evaluate(root: Path, verifier: Verifier, modes: list[str]) -> None:
-    trials = json.loads((root / "classic/study.json").read_text(encoding="utf-8"))["turns"]
+    trials = checked_turns(root, modes)
     truth = {t["index"]: t["speaker"] for t in trials}
     targets = {i: verifier.read(root / f"classic/{i:02d}-original.wav") for i in truth}
     report = {}
     for mode in modes:
-        current = json.loads((root / mode / "study.json").read_text(encoding="utf-8"))["turns"]
-        keys = ("index", "speaker", "spoken_tt", "start", "end")
-        if [[r[k] for k in keys] for r in trials] != [[r[k] for k in keys] for r in current]:
-            raise ValueError("Разметка или текст вариантов расходятся.")
         rows = []
         for i, k in truth.items():
             v = verifier.read(root / mode / f"{i:02d}.wav")
@@ -54,7 +50,8 @@ def evaluate(root: Path, verifier: Verifier, modes: list[str]) -> None:
             )
         report[mode] = rows
         print(mode, rows, flush=True)
-    atomic_json(root / "verification.json", report)
+    filename = "verification-direct.json" if "direct" in modes else "verification.json"
+    atomic_json(root / filename, report)
 
 
 if __name__ == "__main__":
@@ -63,7 +60,7 @@ if __name__ == "__main__":
     parser.add_argument(
         "--modes",
         nargs="+",
-        choices=("classic", "profile", "seed"),
+        choices=("classic", "profile", "seed", "direct"),
         default=["classic", "profile", "seed"],
     )
     args = parser.parse_args()

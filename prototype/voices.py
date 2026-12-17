@@ -19,11 +19,13 @@ def resample(wave: np.ndarray, source: int, target: int) -> np.ndarray:
     return resample_poly(wave, target // gcd, source // gcd).astype(np.float32)
 
 
-def session(path: Path):
+def session(path: Path, *, threads: int = 4, errors_only: bool = False):
     import onnxruntime as ort
 
     opts = ort.SessionOptions()
-    opts.intra_op_num_threads = 4
+    opts.intra_op_num_threads = threads
+    if errors_only:
+        opts.log_severity_level = 3
     opts.inter_op_num_threads = 1
     opts.enable_mem_pattern = False
     return ort.InferenceSession(str(path), opts, providers=["CPUExecutionProvider"])

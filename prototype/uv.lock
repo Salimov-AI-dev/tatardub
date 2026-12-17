@@ -819,6 +819,7 @@ dependencies = [
     { name = "scipy" },
     { name = "tatardub" },
     { name = "tatardub-lab" },
+    { name = "tokenizers" },
     { name = "torch", version = "2.8.0", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform == 'darwin'" },
     { name = "torch", version = "2.8.0+cpu", source = { registry = "https://download.pytorch.org/whl/cpu" }, marker = "sys_platform != 'darwin'" },
     { name = "uvicorn" },
@@ -840,6 +841,7 @@ requires-dist = [
     { name = "scipy", specifier = "==1.16.3" },
     { name = "tatardub", editable = "../" },
     { name = "tatardub-lab", editable = "../../tatardub-lab" },
+    { name = "tokenizers", specifier = "==0.22.2" },
     { name = "torch", specifier = "==2.8.0", index = "https://download.pytorch.org/whl/cpu" },
     { name = "uvicorn", specifier = "==0.41.0" },
 ]

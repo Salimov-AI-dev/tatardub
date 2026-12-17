@@ -14,17 +14,49 @@ from tatardub_lab.benchmark import atomic_json
 from voices import RATE
 
 
-def build(sets: list[Path], dest: Path, seed: int) -> None:
+def checked_turns(folder: Path, modes: list[str]) -> list[dict]:
+    def read(mode: str) -> dict:
+        return json.loads((folder / mode / "study.json").read_text(encoding="utf-8"))
+
+    trials = read("classic")["turns"]
+    keys = ("index", "speaker", "tt", "spoken_tt", "start", "end")
+    if not trials or len({t["index"] for t in trials}) != len(trials):
+        raise ValueError("Пустая выборка или повторяющиеся реплики.")
+    for mode in modes:
+        current = read(mode)["turns"]
+        if [[r[k] for k in keys] for r in trials] != [[r[k] for k in keys] for r in current]:
+            raise ValueError("Разметка или текст вариантов расходятся.")
+    if "direct" in modes and "seed" in modes:
+
+        def references(mode: str) -> dict:
+            return {r["speaker"]: r["reference_turns"] for r in read(mode)["roles"]}
+
+        old, new = references("seed"), references("direct")
+        for role in {t["speaker"] for t in trials}:
+            if not old.get(role) or new.get(role) != old[role]:
+                raise ValueError("Проверяемые варианты используют разные образцы голоса.")
+    return trials
+
+
+def build(sets: list[Path], dest: Path, seed: int, *, duel: bool = False) -> None:
     rng = random.Random(seed)
-    modes = ["classic", "profile", "seed"]
+    modes = ["seed", "direct"] if duel else ["classic", "profile", "seed"]
+    groups = [checked_turns(folder, modes) for folder in sets]
+    if duel:
+        # Counterbalance left/right placement, including the odd final trial.
+        first = rng.randrange(2)
+        sides = [(first + i) % 2 for i in range(sum(map(len, groups)))]
+        rng.shuffle(sides)
     cases = []
     key = []
     pieces = []
-    for group, folder in enumerate(sets, 1):
-        baseline = json.loads((folder / "classic/study.json").read_text(encoding="utf-8"))["turns"]
+    for group, (folder, baseline) in enumerate(zip(sets, groups, strict=True), 1):
         for line in baseline:
             i = line["index"]
-            options = rng.sample(modes, len(modes))
+            if duel:
+                options = modes[::-1] if sides.pop() else modes.copy()
+            else:
+                options = rng.sample(modes, len(modes))
             key.append({"case": len(key) + 1, "group": group, "turn": i, "order": options})
             paths = [
                 folder / f"classic/{i:02d}-original.wav",
@@ -64,5 +96,6 @@ if __name__ == "__main__":
     parser.add_argument("study", nargs="+", type=Path)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--seed", type=int, required=True)
+    parser.add_argument("--duel", action="store_true", help="Compare saved Seed-VC with direct TTS")
     args = parser.parse_args()
-    build(args.study, args.out, args.seed)
+    build(args.study, args.out, args.seed, duel=args.duel)

@@ -13,7 +13,6 @@ from tatardub_lab.benchmark import MemorySampler, atomic_json
 
 from media_ops import capacity, fit
 from voices import RATE, reference_audio, resample
-from worker import audition, classic_converter, speech
 
 
 def split(
@@ -52,6 +51,8 @@ def save(path: Path, wave: np.ndarray) -> None:
 
 
 def study(wave: np.ndarray, script: list[dict], indices: list[int], dest: Path, mode: str) -> None:
+    from worker import audition, classic_converter, speech
+
     turns = [{k: row[k] for k in ("tt", "speaker", "start", "end")} for row in script]
     samples, refs = split(wave, turns, indices)
     out = dest / mode

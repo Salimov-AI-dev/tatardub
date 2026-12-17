@@ -1,5 +1,12 @@
 # Changelog
 
+## Local voice study — 2026-12-17
+
+Added a private, standalone OmniVoice Tatar synthesis path using the same ordered
+Russian references as the Seed-VC study. Added a blind A/B player with independent
+ratings, replayable order and separate verification reports. Recorded feedback
+from the three-way study. No change to the default dubbing model.
+
 ## Local prototype 0.1.0a3 — 2026-12-17
 
 Added optional per-role reference selection and two OpenVoice auditions in the

@@ -58,14 +58,20 @@ def profile(samples: dict[int, np.ndarray], encoder: SpeakerEncoder) -> Profile:
         if length >= 4.5 * RATE:
             break
     chosen = tuple(ids[j] for j in keep)
+    ref = enrollment([clips[index] for index in chosen])
+    return Profile(ref, normalize(vectors[keep].mean(0)), chosen, len(ref) < 2 * RATE)
+
+
+def enrollment(clips: list[np.ndarray]) -> np.ndarray:
+    """Use exactly the same ordered whole-utterance normalization for VC and direct TTS."""
     audio = []
-    for index in chosen:
-        w = clips[index][: 7 * RATE]
-        # Preserve internal dynamics, only bring entire lines to comparable levels.
+    for clip in clips:
+        w = clip[: 7 * RATE]
+        if not len(w) or not np.isfinite(w).all() or np.max(abs(w)) < 1e-5:
+            raise ValueError("Повреждён или пуст образец голоса.")
         level = max(np.sqrt(np.mean(w**2)) / 0.09, np.max(abs(w)) / 0.95)
         audio.append((w / level).astype("f"))
-    ref = np.concatenate(audio)
-    return Profile(ref, normalize(vectors[keep].mean(0)), chosen, len(ref) < 2 * RATE)
+    return np.concatenate(audio)
 
 
 def score(
