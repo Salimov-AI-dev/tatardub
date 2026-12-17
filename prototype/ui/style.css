@@ -378,6 +378,16 @@ video {
 .quiet:hover {
   color: #ffbcb3;
 }
+.casting {
+  margin: 18px 0;
+  padding: 14px;
+  border-radius: 12px;
+  background: #ffffff08;
+}
+.casting small {
+  display: block;
+  margin-top: 6px;
+}
 .tabs {
   gap: 4px;
   margin-bottom: 14px;

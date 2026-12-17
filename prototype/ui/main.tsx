@@ -50,7 +50,8 @@ type Progress = {
   stage?: string;
   progress?: number;
   message?: string;
-  voices?: { speaker: number; seconds: number }[];
+  voice_mode?: "classic" | "profile";
+  voices?: { speaker: number; seconds: number; review?: string[] }[];
   turns?: Line[];
   elapsed?: number;
   chunks_done?: number;
@@ -63,6 +64,7 @@ const stages: Record<string, string> = {
   recognize: "Распознаём русскую речь",
   speakers: "Различаем голоса",
   translate: "Переводим на татарский",
+  audition: "Сравниваем голосовые пробы для каждой роли",
   speech: "Синтезируем речь",
   transfer: "Переносим тембры из оригинала",
   export: "Синхронизируем и собираем MP4",
@@ -100,6 +102,8 @@ function App() {
   const [track, setTrack] = useState(0),
     [bed, setBed] = useState(-1),
     [voices, setVoices] = useState(0);
+  const [profile, setProfile] = useState(false);
+  const [canCast, setCanCast] = useState(false);
   const [ok, setOk] = useState(false),
     [name, setName] = useState(""),
     [error, setError] = useState("");
@@ -123,6 +127,7 @@ function App() {
       .then(async (data) => {
         setOnline(true);
         setSample(data.sample);
+        setCanCast(data.voice_modes?.includes("profile") ?? false);
         const key = localStorage.getItem("clip");
         if (key && /^[a-f0-9]{32}$/.test(key)) {
           try {
@@ -196,6 +201,7 @@ function App() {
           track,
           background: bed === -1 ? null : bed,
           speakers: voices,
+          voice_mode: profile ? "profile" : "classic",
           consent: ok,
         }),
       });
@@ -402,6 +408,23 @@ function App() {
                       : "Фон взят с отдельной дорожки."}
                   </p>
                 )}
+                {job.voice_mode === "profile" && (
+                  <div className="casting">
+                    <b>Голосовые пробы</b>
+                    {job.voices?.map((role) => (
+                      <small key={role.speaker}>
+                        Голос {role.speaker} · {role.seconds.toFixed(1)} с образца
+                        {role.review?.includes("short_sample")
+                          ? " · мало речи"
+                          : role.review?.includes("ambiguous_role")
+                            ? " · проверьте сходство с другой ролью"
+                            : role.review?.includes("similar_candidates")
+                              ? " · оценки проб близки"
+                              : ""}
+                      </small>
+                    ))}
+                  </div>
+                )}
                 <a
                   className="cta"
                   href={file("dub.mp4")}
@@ -470,6 +493,22 @@ function App() {
                     <small>Тембры из исходной дорожки</small>
                   </span>
                 </div>
+                {canCast && <label>
+                  Подбор голоса
+                  <select
+                    value={profile ? "profile" : "classic"}
+                    onChange={(e) => setProfile(e.target.value === "profile")}
+                  >
+                    <option value="classic">Обычный</option>
+                    <option value="profile">С голосовыми пробами</option>
+                  </select>
+                </label>}
+                {profile && (
+                  <small>
+                    Для каждой роли сравним два варианта с оригиналом и выберем
+                    один на весь отрывок. Это займёт больше времени.
+                  </small>
+                )}
                 <label>
                   Число говорящих
                   <select

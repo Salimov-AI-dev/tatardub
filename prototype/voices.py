@@ -36,14 +36,17 @@ def normalize(x: np.ndarray) -> np.ndarray:
     return x / norm
 
 
-def fbank(wave: np.ndarray) -> np.ndarray:
+def fbank(wave: np.ndarray, *, campplus: bool = False) -> np.ndarray:
     """80 Kaldi-compatible log-mel bins at 16 kHz, per-recording mean subtraction."""
-    x = wave.astype(np.float32) * 32768
+    x = wave.astype(np.float32) * (1 if campplus else 32768)
     frames = np.lib.stride_tricks.sliding_window_view(x, 400)[::160].copy()
     frames -= frames.mean(1, keepdims=True)
     frames[:, 1:] -= 0.97 * frames[:, :-1]
     frames[:, 0] *= 0.03
-    power = np.abs(np.fft.rfft(frames * np.hamming(400), 512)) ** 2
+    if campplus:
+        frames[:, 0] *= 0.03
+    window = np.hanning(400) ** 0.85 if campplus else np.hamming(400)
+    power = np.abs(np.fft.rfft(frames * window, 512)) ** 2
     edges = np.linspace(np.log1p(20 / 700), np.log1p(8000 / 700), 82)
     freqs = np.log1p(np.arange(257) * 16000 / 512 / 700)
     filters = np.maximum(0, 1 - np.abs(freqs[:, None] - edges[1:-1]) / (edges[1] - edges[0]))

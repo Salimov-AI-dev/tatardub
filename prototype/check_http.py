@@ -15,9 +15,11 @@ from media_ops import decode, invoke
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--mixed", action="store_true")
+parser.add_argument("--profile", action="store_true")
+parser.add_argument("--preview", action="store_true")
 args = parser.parse_args()
 
-origin = "http://127.0.0.1:8765"
+origin = "http://127.0.0.1:8766" if args.preview else "http://127.0.0.1:8765"
 src = pathlib.Path(__file__).resolve().parents[1] / "results/lighthouse/source.mp4"
 with httpx.Client(
     base_url=origin, headers={"X-TatarDub": "local", "Origin": origin}, timeout=35, trust_env=False
@@ -38,6 +40,8 @@ with httpx.Client(
     assert len(meta["tracks"]) == (1 if args.mixed else 2)
     assert httpx.get(origin + url, trust_env=False).status_code == 404
     opts = {"track": 1, "background": None if args.mixed else 2, "speakers": 0, "consent": False}
+    if args.profile:
+        opts["voice_mode"] = "profile"
     assert c.post(url + "/start", json=opts).status_code == 403
     opts["consent"] = True
     assert c.post(url + "/start", json=opts).status_code == 200
@@ -54,6 +58,16 @@ with httpx.Client(
             break
         time.sleep(2)
     assert d["status"] == "completed", d.get("message")
+    assert d["voice_mode"] == ("profile" if args.profile else "classic")
+    if args.profile:
+        for voice in d["voices"]:
+            assert len(voice["audition"]) == 2
+            assert all(
+                d["turns"][i]["speaker"] == voice["speaker"] for i in voice["reference_turns"]
+            )
+            assert {t["carrier"] for t in d["turns"] if t["speaker"] == voice["speaker"]} == {
+                voice["carrier"]
+            }
     assert d["background_mode"] == ("mdx-voc-ft" if args.mixed else "dedicated")
     assert len(d["turns"]) == 9
     assert len(d["voices"]) == 2 and all(t["voice_model"] == "OpenVoice V2" for t in d["turns"])

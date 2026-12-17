@@ -3,6 +3,21 @@
 Предварительная техническая проверка; это не завершённый юридический аудит.
 В public production пока не допущена ни одна модель.
 
+Голосовые пробы 0.1.0a3 (17 декабря 2026 года). Веб-режим переиспользует
+имеющиеся веса. Дополнительные модели только для отдельного локального сравнения:
+
+- [Seed-VC](https://github.com/Plachtaa/seed-vc) и
+  [экспорт Moonbox FP16](https://huggingface.co/moonbox-dev/Seed-VC-v2-ONNX)
+  с пометкой GPL-3.0. В [манифесте](../prototype/fetch_seed.py) только графы
+  и матрица фильтров. Перед публичным применением нужна проверка составляющих
+  (ASTRAL, HuBERT, CAM++, BigVGAN), данных обучения и условий распространения.
+- [Карточка WavLM Base Plus SV](https://huggingface.co/microsoft/wavlm-base-plus-sv)
+  отсылает к [UniSpeech LICENSE](https://github.com/microsoft/UniSpeech/blob/main/LICENSE)
+  (CC BY-SA 3.0). Указано дообучение на VoxCeleb1. Веса и права на данные
+  проверять отдельно. [Манифест](../prototype/fetch_verifier.py).
+- Опциональный [DirectML EP](https://onnxruntime.ai/docs/execution-providers/DirectML-ExecutionProvider.html)
+  установлен отдельно от рабочего окружения CPU и не распространяется в Git.
+
 Разделение звука в 0.1.0a2 (17 декабря 2026 года): дополнительно 74 083 225 байт,
 ревизии, размер и SHA-256 в [fetch.py](../prototype/fetch.py).
 

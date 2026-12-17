@@ -1,5 +1,12 @@
 # Changelog
 
+## Local prototype 0.1.0a3 — 2026-12-17
+
+Added optional per-role reference selection and two OpenVoice auditions in the
+studio. Kept the standard mode and made artificial vowel holds CLI opt-in after
+listening feedback. Added a separate short-line Seed-VC v2 comparison, WavLM
+verification against held-out speech and a self-contained blind listening player.
+
 ## Local prototype 0.1.0a2 — 2026-12-17
 
 Keep stereo music and effects from a single track with local MDX Voc_FT separation,

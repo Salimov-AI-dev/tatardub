@@ -1,5 +1,9 @@
 # Third-party notices
 
+The optional voice study uses Seed-VC by Songting Liu / Plachta (Moonbox ONNX
+export, GPL-3.0) and WavLM Base Plus SV by Microsoft (see UniSpeech LICENSE).
+See docs/LICENSES.md and docs/VOICE_MATCH.md for source links and scope.
+
 No third-party source code or model weights are vendored. Dependencies retain their original licenses.
 The local study uses SYSTRAN faster-whisper-small, MyShell OpenVoice V2
 (OpenVoiceOS-Model-Exports ONNX), pyannote WeSpeaker ResNet34-LM (ONNX Community),

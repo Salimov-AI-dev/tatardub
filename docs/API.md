@@ -1,18 +1,23 @@
 # API
 
-## Локальная студия 0.1.0a2
+## Локальная студия 0.1.0a3
 
 Базовый адрес `http://127.0.0.1:8765`. Сеанс задаёт cookie td_owner.
 Для изменений требуется заголовок `X-TatarDub: local`.
 
-- `GET /api/config` создаёт сеанс и возвращает состояние обработчика и примера.
+- `GET /api/config` создаёт сеанс и возвращает состояние обработчика и примера,
+  а также доступные `voice_modes`. Старый сервер без этого поля скрывает пробы.
 - `POST /api/clips` принимает бинарное тело файла потоком. Для встроенной сцены
   используется `?sample=true`. В ответе идентификатор, длительность и дорожки.
 - `POST /api/clips/{id}/start` принимает JSON с полями track, background
   (номер отдельного потока без речи или null для автоматического разделения),
-  speakers (0 для авто, 1–6 вручную), consent (true).
+  speakers (0 для авто, 1–6 вручную), consent (true) и необязательное
+  `voice_mode` (`classic` по умолчанию или `profile`).
 - `GET /api/clips/{id}` возвращает этап, прогресс, реплики и результат.
-  В отчёте schema 2: `background_mode` (для веба `mdx-voc-ft` или `dedicated`),
+  В отчёте schema 3: `voice_mode`, `experimental_holds`, в режиме `profile`
+  этап `audition`, массив `voices` содержит `reference_turns` (с нуля),
+  `audition`, `carrier` и причины проверки в `review`. Сохранены поля schema 2:
+  `background_mode` (для веба `mdx-voc-ft` или `dedicated`),
   `background_gain`, при разделении `chunks_done` и `chunks_total`. В `turns`
   есть `words` с таймкодами, `tempo` (коэффициент atempo), опциональный
   `synthesis_rate` и `hold`. Поле `hold.extra` — запрос в секундах, `hold.applied`

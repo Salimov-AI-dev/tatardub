@@ -1,5 +1,6 @@
 """Loopback-only local study. One render at a time, short uploads, no third-party service."""
 
+import argparse
 import asyncio
 import contextlib
 import hashlib
@@ -11,6 +12,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
@@ -93,7 +95,11 @@ def owned(request: Request, key: str) -> Path:
 
 @app.get("/api/config")
 def config():
-    return {"sample": SAMPLE.is_file(), "busy": LOCK.locked()}
+    return {
+        "sample": SAMPLE.is_file(),
+        "busy": LOCK.locked(),
+        "voice_modes": ["classic", "profile"],
+    }
 
 
 @app.post("/api/clips")
@@ -138,6 +144,7 @@ class Options(BaseModel):
     background: int | None = Field(default=None, ge=0, le=255)
     speakers: int = Field(ge=0, le=6)
     consent: bool = Field(strict=True)
+    voice_mode: Literal["classic", "profile"] = "classic"
 
 
 async def execute(folder: Path, opts: Options):
@@ -151,6 +158,8 @@ async def execute(folder: Path, opts: Options):
         str(opts.track),
         "--speakers",
         str(opts.speakers),
+        "--voice-mode",
+        opts.voice_mode,
         "--voice-consent",
         "--private-research",
     ]
@@ -242,4 +251,13 @@ app.mount("/", StaticFiles(directory=HERE / "ui" / "dist", html=True, check_dir=
 if __name__ == "__main__":
     import uvicorn
 
-    uvicorn.run(app, host="127.0.0.1", port=8765, access_log=False, proxy_headers=False)
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--preview", action="store_true", help="Isolated listening trial on port 8766"
+    )
+    preview = parser.parse_args().preview
+    port = 8766 if preview else 8765
+    if preview:
+        JOBS = ROOT / "work" / "preview"
+        HOSTS = {f"127.0.0.1:{port}", f"localhost:{port}"}
+    uvicorn.run(app, host="127.0.0.1", port=port, access_log=False, proxy_headers=False)

@@ -1,4 +1,4 @@
-"""Local, single-clip research worker. The translated stem always passes through OpenVoice."""
+"""Local, single-clip research worker with reference-conditioned voice conversion."""
 
 import argparse
 import gc
@@ -19,6 +19,7 @@ from tatardub_lab.silero import SAMPLE_RATE, SileroTTS
 from tatardub_lab.translate_benchmark import NllbTranslator
 from tatardub_lab.translation import translation_warnings
 
+from casting import Casting, profile
 from fetch import CACHE, MODELS, SEPARATORS, verify
 from media_ops import assemble, capacity, decode, fit, inspect_clip, match_levels, trim_padding
 from prosody import suggest_hold
@@ -214,16 +215,54 @@ def translate(turns: list[dict]) -> None:
         translator.close()
 
 
-def speech(turns: list[dict], refs: dict, duration: float | None = None) -> list[np.ndarray]:
+def synthesizer() -> SileroTTS:
     import torch
 
     torch.set_num_threads(4)
     torch.manual_seed(42)
-    tts = SileroTTS(LAB / ".cache/models/silero/v5_cis_base_nostress.jit")
-    voices = {
-        k: ("tat_marat" if (fundamental(ref) or 200) < 165 else "tat_albina")
-        for k, ref in refs.items()
+    return SileroTTS(LAB / ".cache/models/silero/v5_cis_base_nostress.jit")
+
+
+def voice_probes() -> dict[str, np.ndarray]:
+    tts = synthesizer()
+    probes = {}
+    for name in ("tat_albina", "tat_marat"):
+        wave, _ = tts.synthesize("Бүген безнең өчен бик мөһим көн.", name)
+        probes[name] = trim_padding(resample(wave, SAMPLE_RATE, RATE))
+    return probes
+
+
+def audition(
+    samples: list[np.ndarray],
+    turns: list[dict],
+    progress: Callable[[int, int], None],
+    exclude: frozenset[int] = frozenset(),
+) -> Casting:
+    encoder = SpeakerEncoder()
+    roles = {
+        k: profile(
+            {i: w for i, w in enumerate(samples) if i not in exclude and turns[i]["speaker"] == k},
+            encoder,
+        )
+        for k in sorted({t["speaker"] for t in turns})
     }
+    casting = Casting(roles, voice_probes())
+    casting.audition(encoder, progress)
+    return casting
+
+
+def speech(
+    turns: list[dict], refs: dict, duration: float | None = None, casting: Casting | None = None
+) -> list[np.ndarray]:
+    tts = synthesizer()
+    voices = (
+        casting.carriers
+        if casting
+        else {
+            k: ("tat_marat" if (fundamental(ref) or 200) < 165 else "tat_albina")
+            for k, ref in refs.items()
+        }
+    )
     waves = []
     for i, turn in enumerate(turns):
         turn["carrier"] = voices[turn["speaker"]]
@@ -253,9 +292,7 @@ def speech(turns: list[dict], refs: dict, duration: float | None = None) -> list
     return waves
 
 
-def transfer(
-    turns: list[dict], refs: dict, raw: list[np.ndarray], duration: float
-) -> list[np.ndarray]:
+def classic_converter(turns: list[dict], refs: dict, raw: list[np.ndarray]) -> Callable:
     converter = OpenVoice()
     targets = {k: converter.embed(ref) for k, ref in refs.items()}
     carriers = {t["carrier"] for t in turns}
@@ -265,16 +302,30 @@ def transfer(
         )
         for name in carriers
     }
+    return lambda k, name, wave: converter.convert(wave, sources[name], targets[k])
+
+
+def transfer(
+    turns: list[dict],
+    refs: dict,
+    raw: list[np.ndarray],
+    duration: float,
+    casting: Casting | None = None,
+    progress: Callable[[int, int], None] | None = None,
+) -> list[np.ndarray]:
+    convert = casting.convert if casting else classic_converter(turns, refs, raw)
     converted = []
     for i, (turn, wave) in enumerate(zip(turns, raw, strict=True)):
         # Convert the final cadence, so time compression never operates on
         # the cloned timbre. The pinned converter rounds down to a 256-sample hop.
         turn["raw_speech_seconds"] = round(len(wave) / RATE, 3)
         wave, speed = fit(wave, capacity(turns, i, duration))
-        output = converter.convert(wave, sources[turn["carrier"]], targets[turn["speaker"]])
-        turn["voice_model"] = "OpenVoice V2"
+        output = convert(turn["speaker"], turn["carrier"], wave)
+        turn["voice_model"] = casting.name if casting else "OpenVoice V2"
         turn.update(tempo=round(speed, 3), timing_warning=speed > 1.35)
         converted.append(output)
+        if progress:
+            progress(i + 1, len(turns))
     return converted
 
 
@@ -298,14 +349,30 @@ def render(
     report["voices"] = [{"speaker": k, "seconds": round(len(w) / RATE, 2)} for k, w in refs.items()]
     stage("translate", 65)
     translate(turns)
-    for turn in turns:
-        if hint := suggest_hold(turn, mix):
-            turn["hold"] = hint
-    stage("speech", 80)
-    raw = speech(turns, refs, duration)
-    stage("transfer", 90)
-    audio = transfer(turns, refs, raw, duration)
-    del refs, raw
+    if report.get("experimental_holds"):
+        for turn in turns:
+            if hint := suggest_hold(turn, mix):
+                turn["hold"] = hint
+    casting = None
+    if report["voice_mode"] != "classic":
+        stage("audition", 74)
+        parts = [sample_turn(original, turns, i) for i in range(len(turns))]
+        casting = audition(
+            parts, turns, lambda n, total: stage("audition", 74 + round(8 * n / total))
+        )
+        report["voices"] = casting.details
+    stage("speech", 83)
+    raw = speech(turns, refs, duration, casting)
+    stage("transfer", 85)
+    audio = transfer(
+        turns,
+        refs,
+        raw,
+        duration,
+        casting,
+        lambda n, total: stage("transfer", 85 + round(10 * n / total)),
+    )
+    del refs, raw, casting
     stage("export", 96)
     assemble(folder, path, info, turns, audio, bed)
     report.update(status="completed", output_bytes=(folder / "dub.mp4").stat().st_size)
@@ -321,13 +388,17 @@ def run(
     consent: bool,
     research: bool,
     separator: str = "mdx-voc-ft",
+    voice_mode: str = "classic",
+    experimental_holds: bool = False,
 ) -> dict:
     if not consent or not research:
         raise ValueError("Нужно подтверждение прав на голоса и режима исследования.")
     started = time.perf_counter()
     prev = started
     report = {
-        "schema": 2,
+        "schema": 3,
+        "voice_mode": voice_mode,
+        "experimental_holds": experimental_holds,
         "status": "processing",
         "stages": {},
         "device": "cpu",
@@ -344,15 +415,16 @@ def run(
     def stage(name: str, percent: int) -> None:
         nonlocal prev
         now = time.perf_counter()
-        if "stage" in report:
-            report["stages"][report["stage"]] = round(now - prev, 3)
-        prev = now
+        if report.get("stage") != name:
+            if "stage" in report:
+                report["stages"][report["stage"]] = round(now - prev, 3)
+            prev = now
+            gc.collect()
         report.update(
             stage=name, progress=percent, elapsed=round(now - started, 3), peak_rss=memory.peak
         )
         atomic_json(folder / "progress.json", report)
         print(percent, name, flush=True)
-        gc.collect()
 
     def chunk(done: int, total: int) -> None:
         report.update(
@@ -414,6 +486,8 @@ def main() -> None:
     parser.add_argument("--track", type=int)
     parser.add_argument("--background", type=int)
     parser.add_argument("--separator", choices=tuple(SEPARATORS), default="mdx-voc-ft")
+    parser.add_argument("--voice-mode", choices=("classic", "profile"), default="classic")
+    parser.add_argument("--experimental-holds", action="store_true")
     parser.add_argument("--voice-consent", action="store_true", required=True)
     parser.add_argument("--private-research", action="store_true", required=True)
     opts = parser.parse_args()
@@ -428,6 +502,8 @@ def main() -> None:
             opts.voice_consent,
             opts.private_research,
             opts.separator,
+            opts.voice_mode,
+            opts.experimental_holds,
         )
     except Exception as e:
         path = opts.out / "progress.json"
