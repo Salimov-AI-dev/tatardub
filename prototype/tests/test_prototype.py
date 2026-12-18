@@ -121,3 +121,19 @@ def test_only_expired_job_directories_are_cleaned(tmp_path, monkeypatch):
             os.utime(path, (stamp, stamp))
     server.clean()
     assert {p.name for p in Path(tmp_path).iterdir()} == {"a" * 32, "other"}
+
+
+def test_locked_worker_log_is_retried(client, monkeypatch):
+    key = client.post("/api/clips", content=b"1234").json()["id"]
+    remove = server.shutil.rmtree
+    calls = []
+
+    def transient(path):
+        calls.append(path)
+        if len(calls) == 1:
+            raise PermissionError("worker.log")
+        return remove(path)
+
+    monkeypatch.setattr(server.shutil, "rmtree", transient)
+    assert client.delete("/api/clips/" + key).status_code == 200
+    assert len(calls) == 2 and not list(server.JOBS.iterdir())

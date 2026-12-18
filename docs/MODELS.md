@@ -1,5 +1,14 @@
 # Кандидаты моделей
 
+## Разделение ролей в локальном режиме
+
+[Нейросеть NVIDIA](https://huggingface.co/nvidia/Nemotron-3-Diarization)
+используется через [сторонний ONNX-экспорт](https://huggingface.co/NealCaren/Nemotron-3-Diarization-ONNX).
+[WHAMR 16 кГц](https://huggingface.co/codebucketsolutions/sepformer-whamr16k-onnx)
+и [Libri3Mix](https://huggingface.co/codebucketsolutions/sepformer-libri3mix-onnx)
+разделяют два и три источника соответственно. Версии и SHA-256 закреплены
+в `prototype/fetch_cast.py`. [Решение](adr/0006-polyphony.md).
+
 18 декабря 2026 года. В [независимой проверке](QUALITY_TRIAL.md) участвуют
 [Hy-MT3-7B Q4_K_M](https://huggingface.co/tencent/Hy-MT3-7B-GGUF) для перевода
 и [VoxCPM2 с адаптером Anadil](https://huggingface.co/Anadilorg/Anadil_Tatar_TTS)

@@ -1,5 +1,11 @@
 # Changelog
 
+## Overlapping speech in local Studio — 2026-12-18
+
+- Added optional pinned Nemotron and SepFormer graphs with automatic detection.
+- Added clean enrollment, speaker matching, per-channel ASR and independent mixing.
+- Studio shows simultaneous lines, unresolved scenes and mixed references.
+
 ## Automatic GPU dubbing — 2026-12-18
 
 Added optional Whisper large-v3 on CUDA, partial Vulkan offload for Hy-MT3

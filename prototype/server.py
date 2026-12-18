@@ -307,8 +307,19 @@ async def delete(request: Request, key: str):
     if key in TASKS:
         TASKS[key].cancel()
         await asyncio.gather(TASKS[key], return_exceptions=True)
-    shutil.rmtree(folder)
-    return {"deleted": True}
+    # Windows may retain the inherited worker.log handle briefly after exit.
+    for delay in (0, 0.1, 0.3, 0.7, 1.5):
+        if delay:
+            await asyncio.sleep(delay)
+        try:
+            shutil.rmtree(folder)
+            return {"deleted": True}
+        except FileNotFoundError:
+            if not folder.exists():
+                return {"deleted": True}
+        except PermissionError:
+            continue
+    raise HTTPException(409, "Файлы ещё заняты. Повторите удаление позже.")
 
 
 app.mount("/", StaticFiles(directory=HERE / "ui" / "dist", html=True, check_dir=False))

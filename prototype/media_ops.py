@@ -180,8 +180,16 @@ def trim_padding(wave: np.ndarray) -> np.ndarray:
 def capacity(turns: list[dict], i: int, duration: float) -> int:
     turn = turns[i]
     deadline = round(duration * RATE)
-    if i + 1 < len(turns):
-        deadline = round(turns[i + 1]["start"] * RATE) - round(0.04 * RATE)
+    for following in turns[i + 1 :]:
+        if (
+            turn.get("separated")
+            and following.get("separated")
+            and following["speaker"] != turn["speaker"]
+            and following["start"] < turn["end"]
+        ):
+            continue
+        deadline = round(following["start"] * RATE) - round(0.04 * RATE)
+        break
     return min(deadline, round((turn["end"] + 0.65) * RATE)) - round(turn["start"] * RATE)
 
 
@@ -205,7 +213,8 @@ def assemble(
     bed: np.ndarray | None,
 ) -> None:
     n = round(info["duration"] * RATE)
-    mix = np.zeros(n, dtype=np.float32)
+    tracks = {k: np.zeros(n, dtype="f") for k in sorted({t["speaker"] for t in turns})}
+    active = np.zeros(n, dtype=np.int16)
     captions = []
     for i, (turn, wave) in enumerate(zip(turns, audio, strict=True)):
         start = round(turn["start"] * RATE)
@@ -214,11 +223,18 @@ def assemble(
         finish = start + len(wave)
         level = max(1e-6, float(np.sqrt(np.mean(wave**2))))
         gain = min(0.12 / level, 0.95 / max(float(np.max(np.abs(wave))), 1e-6))
-        mix[start:finish] += wave * gain
+        tracks[turn["speaker"]][start:finish] += wave * gain
+        active[start:finish] += 1
         turn.update(audio_end=round(finish / RATE, 3))
         captions.append(
             f"{i + 1}\n{timestamp(turn['start'])} --> {timestamp(finish / RATE)}\n{turn['tt']}\n"
         )
+    mix = np.sum(list(tracks.values()), axis=0)
+    # Smooth gain changes across overlapping lines without ducking the music.
+    if active.max() > 1:
+        from scipy.ndimage import uniform_filter1d
+
+        mix *= uniform_filter1d(1 / np.sqrt(np.maximum(1, active).astype("f")), round(RATE * 0.035))
     if bed is not None:
         # Keep the music and effects at 44.1 kHz throughout the mix.
         n_out = len(bed)

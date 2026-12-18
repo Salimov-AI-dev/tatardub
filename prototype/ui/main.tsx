@@ -37,6 +37,8 @@ type Meta = {
   tracks: Track[];
 };
 type Line = {
+  separated?: boolean;
+  reference_source?: "solo" | "mixed" | "stem";
   speaker?: number;
   start: number;
   ru: string;
@@ -52,6 +54,8 @@ const modeNames: Record<VoiceMode, string> = {
   classic: "OpenVoice · обычный",
 };
 type Progress = {
+  diarization?: string;
+  overlap_regions?: { start: number; end: number; tracks: number; status: string }[];
   asr_model?: string;
   asr_device?: string;
   translation_device?: string;
@@ -73,6 +77,8 @@ type Progress = {
 const stages: Record<string, string> = {
   prepare: "Проверяем видео и модели",
   separate: "Отделяем речь от музыки и эффектов",
+  diarize: "Определяем, кто и когда говорит",
+  overlap: "Разделяем одновременную речь",
   recognize: "Распознаём русскую речь",
   speakers: "Различаем голоса",
   references: "Выбираем образцы голосов персонажей",
@@ -107,8 +113,21 @@ async function api(url: string, options: RequestInit = {}) {
 function Devices({job}: {job: Progress}) {
   const device = (name?: string) => name === "cuda" ? "GPU" : name === "cpu" ? "CPU" : "GPU + CPU";
   if (!job.asr_device) return null;
+  const scenes = job.overlap_regions ?? [];
+  const unresolved = scenes.filter(r => r.status !== "separated");
+  const mixed = job.turns?.filter(t => t.reference_source === "mixed").map(t => t.speaker);
   return <div className="casting">
     <b>Обработка на компьютере</b>
+    {job.diarization && <small>Различение голосов · {job.diarization}</small>}
+    {job.overlap_regions && job.status === "completed" && (
+      <small>{scenes.length
+        ? `Разделено сцен с одновременной речью · ${scenes.length - unresolved.length} из ${scenes.length}`
+        : "Одновременная речь не обнаружена"}</small>
+    )}
+    {job.status === "completed" && unresolved.length > 0 && (
+      <small>Оставили общее распознавание · {unresolved.map(r => stamp(r.start)).join(", ")}</small>
+    )}
+    {!!mixed?.length && <small>Нет чистого образца для голосов · {[...new Set(mixed)].join(", ")}</small>}
     <small>Распознавание · {job.asr_model?.replace("faster-whisper-", "Whisper ")} · {device(job.asr_device)}</small>
     {job.translation_device && <small>Перевод · {device(job.translation_device)}</small>}
     {job.tts_device && <small>Озвучка · {device(job.tts_device)}</small>}
@@ -692,7 +711,7 @@ function App() {
                 <time>{stamp(t.start)}</time>
                 <span>Голос {t.speaker}</span>
                 <span>
-                  <small>{t.ru}</small>
+                  <small>{t.separated && "Одновременно · "}{t.ru}</small>
                   <b lang="tt">{t.tt}</b>
                   {t.hold?.applied && (
                     <small>

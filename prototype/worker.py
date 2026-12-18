@@ -87,25 +87,34 @@ def plausible_segment(text: str) -> bool:
 
 
 def recognize(
-    wave: np.ndarray, duration: float, mixture: np.ndarray | None = None, report: dict | None = None
+    wave: np.ndarray,
+    duration: float,
+    mixture: np.ndarray | None = None,
+    report: dict | None = None,
+    stage=None,
 ) -> list[dict]:
     from dub_gpu import load_whisper
 
     record = report if report is not None else {}
     model = load_whisper(record)
     try:
-        return transcribe(model, wave, duration, mixture, report)
+        return transcribe(model, wave, duration, mixture, report, stage)
     except (RuntimeError, OSError) as exc:
         if record.get("asr_device") != "cuda":
             raise
         record["asr_fallback"] = type(exc).__name__
     del model
     gc.collect()
-    return transcribe(load_whisper(record, cpu=True), wave, duration, mixture, report)
+    return transcribe(load_whisper(record, cpu=True), wave, duration, mixture, report, stage)
 
 
 def transcribe(
-    model, wave: np.ndarray, duration: float, mixture: np.ndarray | None, report: dict | None
+    model,
+    wave: np.ndarray,
+    duration: float,
+    mixture: np.ndarray | None,
+    report: dict | None,
+    stage=None,
 ):
     segments, _ = model.transcribe(
         wave,
@@ -200,11 +209,20 @@ def transcribe(
         words = words[1:]
         if words and words[0][2].strip().startswith("МУЗЫКА"):
             words = words[1:]
-    turns = group_words(words, duration)
+    turns = group_words(words, duration) if words or not stage else []
     if report is not None:
         turns, calls = split_calls(turns, model, wave)
         report["recovered_words"] = len(retry)
         report["detected_events"] = calls + detect_events(stem, turns)
+        if stage:
+            from fetch_cast import installed
+
+            if installed():
+                from polyphony import analyze
+
+                turns = analyze(model, stem, turns, report, stage)
+            else:
+                report["diarization"] = "WeSpeaker"
     return turns
 
 
@@ -285,21 +303,27 @@ def translate_hy(turns: list[dict], folder: Path, stage: Callable, report: dict)
 
 
 def direct_speech(
-    original: np.ndarray, turns: list[dict], duration: float, report: dict, stage: Callable
+    original: np.ndarray,
+    turns: list[dict],
+    duration: float,
+    report: dict,
+    stage: Callable,
+    roles=None,
 ) -> list[np.ndarray]:
     from tatardub_lab.text import normalize_tatar
     from anadil_trial import Anadil, synthesize
     from quality_set import first_pause
 
     stage("references", 75)
-    encoder = SpeakerEncoder()
-    roles = {}
-    for k in sorted({t["speaker"] for t in turns}):
-        samples = {
-            i: sample_turn(original, turns, i) for i, t in enumerate(turns) if t["speaker"] == k
-        }
-        roles[k] = profile(samples, encoder)
-    del encoder
+    if roles is None:
+        encoder = SpeakerEncoder()
+        roles = {}
+        for k in sorted({t["speaker"] for t in turns}):
+            samples = {
+                i: sample_turn(original, turns, i) for i, t in enumerate(turns) if t["speaker"] == k
+            }
+            roles[k] = profile(samples, encoder)
+        del encoder
     report["voices"] = [
         dict(
             speaker=k,
@@ -507,7 +531,14 @@ def render(
     duration = info["duration"]
     stage("recognize", 52)
     mix = decode(path, report["track"], duration)
-    turns = recognize(resample(original, RATE, 16000), duration, resample(mix, RATE, 16000), report)
+    turns = recognize(
+        resample(original, RATE, 16000), duration, resample(mix, RATE, 16000), report, stage
+    )
+    roles = None
+    if turns and "speaker" in turns[0]:
+        from polyphony import enroll
+
+        roles = enroll(original, turns)
     report["turns"] = turns
     from scene_audio import restore
 
@@ -515,7 +546,11 @@ def render(
     if not turns:
         raise ValueError("В отрывке не найдено слов для перевода.")
     stage("speakers", 60)
-    refs = identify(original, turns, report["speaker_request"])
+    refs = (
+        {k: p.audio for k, p in roles.items()}
+        if roles
+        else identify(original, turns, report["speaker_request"])
+    )
     report["voices"] = [{"speaker": k, "seconds": round(len(w) / RATE, 2)} for k, w in refs.items()]
     stage("translate", 65)
     mode = report["voice_mode"]
@@ -527,9 +562,9 @@ def render(
         translate(turns)
     if mode == "anadil":
         del refs
-        audio = direct_speech(original, turns, duration, report, stage)
+        audio = direct_speech(original, turns, duration, report, stage, roles)
     else:
-        audio = converted_speech(original, turns, duration, report, stage, refs, mix)
+        audio = converted_speech(original, turns, duration, report, stage, refs, mix, roles)
     stage("export", 96)
     assemble(folder, path, info, turns, audio, bed)
     report.update(status="completed", output_bytes=(folder / "dub.mp4").stat().st_size)
@@ -544,6 +579,7 @@ def converted_speech(
     stage: Callable,
     refs: dict,
     mix: np.ndarray,
+    roles=None,
 ) -> list[np.ndarray]:
     if report.get("experimental_holds"):
         for turn in turns:
@@ -552,10 +588,16 @@ def converted_speech(
     casting = None
     if report["voice_mode"] != "classic":
         stage("audition", 74)
-        parts = [sample_turn(original, turns, i) for i in range(len(turns))]
-        casting = audition(
-            parts, turns, lambda n, total: stage("audition", 74 + round(8 * n / total))
-        )
+
+        def progress(n, total):
+            stage("audition", 74 + round(8 * n / total))
+
+        if roles:
+            casting = Casting(roles, voice_probes())
+            casting.audition(SpeakerEncoder(), progress)
+        else:
+            parts = [sample_turn(original, turns, i) for i in range(len(turns))]
+            casting = audition(parts, turns, progress)
         report["voices"] = casting.details
         if report["voice_mode"] == "seed":
             casting.use_seed()

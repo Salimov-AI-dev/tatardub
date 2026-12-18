@@ -1,5 +1,11 @@
 # Third-party notices
 
+The optional local polyphony pack uses NVIDIA Nemotron-3-Diarization
+(OpenMDW 1.1) via a third-party NealCaren ONNX export and two third-party
+codebucketsolutions SepFormer ONNX exports (model cards marked Apache-2.0).
+See [model sources](docs/MODELS.md) and [pinned revisions](prototype/fetch_cast.py).
+No model weights are distributed here. Research only pending upstream rights review.
+
 The optional Windows accelerator uses SYSTRAN faster-whisper-large-v3,
 Google YAMNet via mydubber-org, llama.cpp with Vulkan and PyTorch 2.8.0
 with CUDA 12.6. See docs/LICENSES.md and prototype/fetch_gpu.py. The model
