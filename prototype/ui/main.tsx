@@ -52,6 +52,11 @@ const modeNames: Record<VoiceMode, string> = {
   classic: "OpenVoice · обычный",
 };
 type Progress = {
+  asr_model?: string;
+  asr_device?: string;
+  translation_device?: string;
+  tts_device?: string;
+  original_events?: {start:number;end:number}[];
   meta: Meta;
   status: string;
   stage?: string;
@@ -98,6 +103,17 @@ async function api(url: string, options: RequestInit = {}) {
         : "Не удалось выполнить операцию",
     );
   return data;
+}
+function Devices({job}: {job: Progress}) {
+  const device = (name?: string) => name === "cuda" ? "GPU" : name === "cpu" ? "CPU" : "GPU + CPU";
+  if (!job.asr_device) return null;
+  return <div className="casting">
+    <b>Обработка на компьютере</b>
+    <small>Распознавание · {job.asr_model?.replace("faster-whisper-", "Whisper ")} · {device(job.asr_device)}</small>
+    {job.translation_device && <small>Перевод · {device(job.translation_device)}</small>}
+    {job.tts_device && <small>Озвучка · {device(job.tts_device)}</small>}
+    {!!job.original_events?.length && <small>Сохранено фрагментов без слов — {job.original_events.length}</small>}
+  </div>;
 }
 function App() {
   const input = useRef<HTMLInputElement>(null),
@@ -465,6 +481,7 @@ function App() {
                   </p>
                 )}
                 {job.voice_mode && <p>{modeNames[job.voice_mode]}</p>}
+                <Devices job={job} />
                 {job.voice_mode && job.voice_mode !== "classic" && (
                   <div className="casting">
                     <b>Образцы персонажей</b>
@@ -531,6 +548,7 @@ function App() {
                   до завершения.
                 </p>
                 {job?.voices && <p>Выделено голосов — {job.voices.length}</p>}
+                {job && <Devices job={job} />}
               </div>
             ) : job?.status === "failed" ? (
               <>

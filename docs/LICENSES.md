@@ -3,6 +3,14 @@
 Предварительная техническая проверка; это не завершённый юридический аудит.
 В public production пока не допущена ни одна модель.
 
+Для закрытого локального режима GPU используются
+[Systran faster-whisper-large-v3](https://huggingface.co/Systran/faster-whisper-large-v3)
+(MIT), [экспорт YAMNet](https://huggingface.co/mydubber-org/yamnet-onnx)
+(Apache-2.0) и сборка [llama.cpp](https://github.com/ggml-org/llama.cpp/releases/tag/b12977)
+с Vulkan (MIT). Бинарная сборка PyTorch CUDA содержит отдельные зависимости
+NVIDIA. Проверка прав на распространение GPU runtime и датасетов для публичного
+запуска остаётся открытой. Файлы устанавливаются локально.
+
 Для [отдельной проверки](QUALITY_TRIAL.md) от 18 декабря 2026 года зафиксированы
 лицензии в карточках [Hy-MT3-7B GGUF](https://huggingface.co/tencent/Hy-MT3-7B-GGUF)
 и [VoxCPM2](https://huggingface.co/openbmb/VoxCPM2) (Apache-2.0), а также

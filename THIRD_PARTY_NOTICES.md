@@ -1,5 +1,10 @@
 # Third-party notices
 
+The optional Windows accelerator uses SYSTRAN faster-whisper-large-v3,
+Google YAMNet via mydubber-org, llama.cpp with Vulkan and PyTorch 2.8.0
+with CUDA 12.6. See docs/LICENSES.md and prototype/fetch_gpu.py. The model
+and runtime binaries are downloaded separately and are not vendored.
+
 Offline quality trials use Tencent Hy-MT3-7B-GGUF (Apache-2.0), OpenBMB
 VoxCPM2 and VoxCPM (Apache-2.0) and the Anadilorg Tatar TTS adapter (MIT).
 See [model sources and restrictions](docs/LICENSES.md) and

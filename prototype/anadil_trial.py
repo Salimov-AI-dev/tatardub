@@ -28,7 +28,7 @@ RUNTIME = CACHE / "voxcpm-runtime"
 
 
 class Anadil:
-    def __init__(self):
+    def __init__(self, *, gpu: bool = False):
         os.environ["HF_HUB_OFFLINE"] = "1"
         os.environ["TRANSFORMERS_OFFLINE"] = "1"
         sys.path.insert(0, str(RUNTIME))
@@ -68,6 +68,33 @@ class Anadil:
         self.adapter_count = len(loaded)
         self.model.eval()
         self.tokenizer = tokenizer
+        self.device = "cpu"
+        if gpu and torch.cuda.is_available():
+            self.offload()
+
+    def offload(self):
+        """Keep the VAE and the embedding table on CPU. Bound cache to short turns."""
+        torch = self.torch
+        model = self.model
+        # Only token lookup needs this table. The decoder consumes its output on GPU.
+        embedding = model.base_lm.embed_tokens
+        model.base_lm.embed_tokens = torch.nn.Identity()
+        for name, module in model.named_children():
+            if name != "audio_vae":
+                module.to(device="cuda", dtype=torch.float16)
+        model.base_lm.embed_tokens = embedding
+        embedding.register_forward_pre_hook(lambda module, args: (args[0].cpu(),))
+        embedding.register_forward_hook(
+            lambda module, args, out: out.to("cuda", dtype=torch.float16)
+        )
+        vae = model.audio_vae
+        decode = vae.decode
+        vae.decode = lambda latent: decode(latent.cpu())
+        model.device = "cuda"
+        model.config.dtype = "float16"
+        for lm in (model.base_lm, model.residual_lm):
+            lm.setup_cache(1, 1024, "cuda", torch.float16)
+        self.device = "cuda+cpu"
 
     def reference(self, x: np.ndarray) -> dict:
         torch = self.torch

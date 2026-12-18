@@ -40,7 +40,18 @@ def group_words(words: list[tuple], duration: float) -> list[dict]:
             gap = start - prev["end"]
             length = prev["end"] - prev["start"]
             stop = prev["ru"].rstrip().endswith((".", "?", "!", "…"))
-            if gap < 0.42 and not (stop and length > 0.65) and length < 9:
+            new_sentence = bool(
+                re.match(
+                    r"^(Это(му)?|А|Ого|Да|Нет|Ой|Тогда|Теперь|Понятно|Какой|Сначала|Почему|Давай|Здорово)\b",
+                    word["text"],
+                )
+            )
+            if (
+                gap < 0.42
+                and not (stop and length > 0.5)
+                and not (new_sentence and length >= 0.5 and not prev["ru"].endswith(","))
+                and length < 9
+            ):
                 prev["ru"] += text
                 prev["words"].append(word)
                 prev["end"] = min(duration, max(prev["end"], end))
@@ -75,16 +86,27 @@ def plausible_segment(text: str) -> bool:
     )
 
 
-def recognize(wave: np.ndarray, duration: float, mixture: np.ndarray | None = None) -> list[dict]:
-    from faster_whisper import WhisperModel
+def recognize(
+    wave: np.ndarray, duration: float, mixture: np.ndarray | None = None, report: dict | None = None
+) -> list[dict]:
+    from dub_gpu import load_whisper
 
-    model = WhisperModel(
-        str(CACHE / "faster-whisper-small"),
-        device="cpu",
-        compute_type="int8",
-        cpu_threads=6,
-        local_files_only=True,
-    )
+    record = report if report is not None else {}
+    model = load_whisper(record)
+    try:
+        return transcribe(model, wave, duration, mixture, report)
+    except (RuntimeError, OSError) as exc:
+        if record.get("asr_device") != "cuda":
+            raise
+        record["asr_fallback"] = type(exc).__name__
+    del model
+    gc.collect()
+    return transcribe(load_whisper(record, cpu=True), wave, duration, mixture, report)
+
+
+def transcribe(
+    model, wave: np.ndarray, duration: float, mixture: np.ndarray | None, report: dict | None
+):
     segments, _ = model.transcribe(
         wave,
         language="ru",
@@ -107,6 +129,9 @@ def recognize(wave: np.ndarray, duration: float, mixture: np.ndarray | None = No
     ]
     # VAD may discard an entire shout as a non-speech sound. Retry conspicuous
     # gaps on the original mix with context, retaining only confident words.
+    from scene_audio import windows, split_calls, detect_events
+
+    stem = wave
     if mixture is not None:
         wave = mixture
     retry = []
@@ -120,36 +145,67 @@ def recognize(wave: np.ndarray, duration: float, mixture: np.ndarray | None = No
         gap = wave[round(left * 16000) : round(right * 16000)]
         if not len(gap) or np.max(np.abs(gap)) < threshold:
             continue
-        offset = max(0.0, round(min(left - 8.0, right - 14.0)))
-        region = wave[round(offset * 16000) : round((right + 2.0) * 16000)]
-        region = region * (0.85 / max(0.01, float(np.max(np.abs(region)))))
-        segments, _ = model.transcribe(
-            region,
-            language="ru",
-            beam_size=5,
-            temperature=0.0,
-            word_timestamps=True,
-            condition_on_previous_text=False,
-            vad_filter=False,
-        )
-        for segment in segments:
-            if (
-                segment.avg_logprob < -0.85
-                or segment.no_speech_prob > 0.75
-                or not plausible_segment(segment.text)
-            ):
-                continue
-            for w in segment.words or []:
-                mid = offset + (w.start + w.end) * 0.5
-                if left + 0.05 < mid < right - 0.05 and w.probability > 0.35:
-                    retry.append((max(left, offset + w.start), min(right, offset + w.end), w.word))
+        for a, b, offset, stop in windows(left, right, duration):
+            for source in (wave, stem):
+                region = source[round(offset * 16000) : round(stop * 16000)]
+                if np.std(region) < 0.001:
+                    continue
+                segments, _ = model.transcribe(
+                    region,
+                    language="ru",
+                    beam_size=5,
+                    temperature=0.0,
+                    word_timestamps=True,
+                    condition_on_previous_text=False,
+                    vad_filter=False,
+                    repetition_penalty=1.1,
+                    no_repeat_ngram_size=4,
+                )
+                found = []
+                for segment in segments:
+                    if (
+                        segment.avg_logprob < -0.85
+                        or segment.no_speech_prob > 0.75
+                        or not plausible_segment(segment.text)
+                    ):
+                        continue
+                    for w in segment.words or []:
+                        mid = offset + (w.start + w.end) * 0.5
+                        if (
+                            a <= mid < b
+                            and left + 0.05 < mid < right - 0.05
+                            and w.probability > 0.35
+                        ):
+                            start = max(left, offset + w.start)
+                            end = min(right, offset + w.end)
+                            if end > start and not any(
+                                min(y, end) - max(x, start) > 0.5 * (end - start)
+                                for x, y, _ in retry
+                            ):
+                                found.append((start, end, w.word))
+                if found:
+                    retry.extend(found)
+                    break
     words = sorted(words + retry, key=lambda w: w[0])
     # Either pass may prefix actual speech with an incomplete music caption.
+    if (
+        words
+        and words[0][2].strip().casefold() == "субтитры"
+        and words[0][0] < 5
+        and len(words) > 1
+        and words[1][2].strip()[:1].isupper()
+    ):
+        words = words[1:]
     if words and words[0][2].strip() in {"ДИНАМИЧНАЯ", "ТРЕВОЖНАЯ", "СПОКОЙНАЯ"}:
         words = words[1:]
         if words and words[0][2].strip().startswith("МУЗЫКА"):
             words = words[1:]
-    return group_words(words, duration)
+    turns = group_words(words, duration)
+    if report is not None:
+        turns, calls = split_calls(turns, model, wave)
+        report["recovered_words"] = len(retry)
+        report["detected_events"] = calls + detect_events(stem, turns)
+    return turns
 
 
 def sample_turn(wave: np.ndarray, turns: list[dict], i: int) -> np.ndarray:
@@ -215,11 +271,10 @@ def translate(turns: list[dict]) -> None:
         translator.close()
 
 
-def translate_hy(turns: list[dict], folder: Path, stage: Callable) -> None:
-    from tatardub_lab.hy_mt import HyMT
-    from fetch_trial import FILES, local_path
+def translate_hy(turns: list[dict], folder: Path, stage: Callable, report: dict) -> None:
+    from dub_gpu import load_translator
 
-    translator = HyMT(folder, local_path(FILES[0]), FILES[0]["digest"])
+    translator = load_translator(folder, report)
     try:
         for i, t in enumerate(turns, 1):
             row = translator.translate_turn(t["ru"])
@@ -255,7 +310,23 @@ def direct_speech(
         for k, p in roles.items()
     ]
     stage("speech", 77)
-    model = Anadil()
+    from dub_gpu import memory_mib
+
+    gpu = memory_mib() >= 4590
+    try:
+        model = Anadil(gpu=gpu)
+    except RuntimeError:
+        if not gpu:
+            raise
+        model = None
+    if model is None:
+        import torch
+
+        gc.collect()
+        torch.cuda.empty_cache()
+        model = Anadil()
+        report["tts_fallback"] = "cuda initialization"
+    report["tts_device"] = model.device
     prompts = {k: model.reference(p.audio) for k, p in roles.items()}
     audio = []
     for i, t in enumerate(turns):
@@ -274,17 +345,32 @@ def direct_speech(
                 if left.strip() and right.strip(" !"):
                     trial.update(pause_after=left + "!", pause_s=pause)
                     t["source_pause_s"] = pause
-        try:
-            raw = synthesize(model, ref, trial, seed, "pause_after" in trial)
-        except ValueError:
-            raw = model.speak(text, ref, seed + 2)
-            t.pop("source_pause_s", None)
-            t["synthesis_retry"] = True
+        while True:
+            try:
+                try:
+                    raw = synthesize(model, ref, trial, seed, "pause_after" in trial)
+                except ValueError:
+                    raw = model.speak(text, ref, seed + 2)
+                    t.pop("source_pause_s", None)
+                    t["synthesis_retry"] = True
+                break
+            except (RuntimeError, ValueError) as exc:
+                if model.device == "cpu":
+                    raise
+                report["tts_fallback"] = type(exc).__name__
+            import torch
+
+            del model
+            gc.collect()
+            torch.cuda.empty_cache()
+            model = Anadil()
+            report["tts_device"] = "cpu"
         wave = trim_padding(raw)
         fitted, speed = fit(wave, capacity(turns, i, duration))
         audio.append(fitted)
         t.update(
             spoken_tt=text,
+            synthesis_device=model.device,
             voice_model="Anadil Tatar TTS",
             raw_speech_seconds=round(len(wave) / RATE, 3),
             tempo=round(speed, 3),
@@ -421,8 +507,13 @@ def render(
     duration = info["duration"]
     stage("recognize", 52)
     mix = decode(path, report["track"], duration)
-    turns = recognize(resample(original, RATE, 16000), duration, resample(mix, RATE, 16000))
+    turns = recognize(resample(original, RATE, 16000), duration, resample(mix, RATE, 16000), report)
     report["turns"] = turns
+    from scene_audio import restore
+
+    restore(report.pop("detected_events", []), turns, original, bed, report)
+    if not turns:
+        raise ValueError("В отрывке не найдено слов для перевода.")
     stage("speakers", 60)
     refs = identify(original, turns, report["speaker_request"])
     report["voices"] = [{"speaker": k, "seconds": round(len(w) / RATE, 2)} for k, w in refs.items()]
@@ -430,7 +521,7 @@ def render(
     mode = report["voice_mode"]
     if mode in {"anadil", "seed"}:
         report["translator"] = "Hy-MT3-7B"
-        translate_hy(turns, folder, stage)
+        translate_hy(turns, folder, stage, report)
     else:
         report["translator"] = "NLLB-600M"
         translate(turns)
@@ -523,6 +614,9 @@ def run(
                 report["stages"][report["stage"]] = round(now - prev, 3)
             prev = now
             gc.collect()
+        devices = [report.get(k, "cpu") for k in ("asr_device", "translation_device", "tts_device")]
+        if any(v != "cpu" for v in devices):
+            report["device"] = "gpu+cpu"
         report.update(
             stage=name, progress=percent, elapsed=round(now - started, 3), peak_rss=memory.peak
         )
@@ -620,4 +714,7 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    from dub_gpu import enable_cuda
+
+    enable_cuda()
     main()

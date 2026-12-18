@@ -1,5 +1,11 @@
 # Changelog
 
+## Automatic GPU dubbing — 2026-12-18
+
+Added optional Whisper large-v3 on CUDA, partial Vulkan offload for Hy-MT3
+and hybrid CUDA/CPU Anadil synthesis. Recover speech in shorter windows,
+keep isolated vocalizations and show device selections in the studio.
+
 ## Studio upload and direct synthesis — 2026-12-18
 
 Enabled Hy-MT3 with Anadil or Seed-VC for uploaded clips. Kept OpenVoice

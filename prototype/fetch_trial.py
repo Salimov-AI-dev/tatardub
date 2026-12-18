@@ -43,7 +43,10 @@ def download(asset: dict) -> None:
         return
     path.parent.mkdir(parents=True, exist_ok=True)
     part, log = partials(path)
-    url = f"https://huggingface.co/{asset['repo']}/resolve/{asset['rev']}/{asset['file']}"
+    url = (
+        asset.get("url")
+        or f"https://huggingface.co/{asset['repo']}/resolve/{asset['rev']}/{asset['file']}"
+    )
     done = completed(path, size)
     remaining = [i for i in range(0, size, BLOCK) if i not in done]
     print(path.name, "remaining blocks:", len(remaining), flush=True)
