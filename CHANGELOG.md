@@ -1,5 +1,12 @@
 # Changelog
 
+## Automatic voice identity — 2026-12-19
+
+- Replaced timing-based character assignment with ERes2NetV2 on isolated speech.
+- Kept distinct assignments for simultaneous sources. Short reactions cannot
+  change an established voice profile. Added a guard against implausibly long
+  transcripts from subsecond stems.
+
 ## Overlapping speech in local Studio — 2026-12-18
 
 - Added optional pinned Nemotron and SepFormer graphs with automatic detection.

@@ -1,5 +1,10 @@
 # Third-party notices
 
+Automatic character matching can load 3D-Speaker ERes2NetV2 from the
+[sherpa-onnx speaker release](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models).
+No weights are bundled. Local evaluation only pending review of the upstream
+weights, training data and conversion terms.
+
 The optional local polyphony pack uses NVIDIA Nemotron-3-Diarization
 (OpenMDW 1.1) via a third-party NealCaren ONNX export and two third-party
 codebucketsolutions SepFormer ONNX exports (model cards marked Apache-2.0).

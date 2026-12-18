@@ -72,7 +72,7 @@ def test_incomplete_overlap_preserves_original(monkeypatch):
     scores[:, 0] = 1
     scores[100:200, 1] = 1
     monkeypatch.setattr(poly, "activity", lambda x: scores)
-    monkeypatch.setattr(poly, "SpeakerEncoder", Encoder)
+    monkeypatch.setattr(poly, "role_encoder", Encoder)
     monkeypatch.setattr(poly, "checked", lambda index: None)
     monkeypatch.setattr(poly, "session", lambda path: None)
     monkeypatch.setattr(poly, "separated_lines", lambda *args: [dict(ru="фрагмент")])
@@ -90,7 +90,7 @@ def test_three_speakers_from_unrecognized_mix(monkeypatch):
     scores = np.zeros((300, 8))
     scores[50:250, [0, 3, 7]] = 1
     monkeypatch.setattr(poly, "activity", lambda x: scores)
-    monkeypatch.setattr(poly, "SpeakerEncoder", Encoder)
+    monkeypatch.setattr(poly, "role_encoder", Encoder)
     monkeypatch.setattr(poly, "checked", lambda index: index)
     monkeypatch.setattr(poly, "session", lambda path: path)
 
@@ -138,3 +138,50 @@ def test_mixer_keeps_three_parallel_roles_and_stereo_bed(tmp_path, monkeypatch):
     assert min(spectrum[[300, 550, 750]]) > 0.04
     np.testing.assert_allclose(result[:, 1] - result[:, 0], bed[:, 1], atol=4e-5)
     assert [t["audio_end"] for t in turns] == [1, 1, 1]
+
+
+def test_acoustic_identity_can_split_and_rejoin_activity_channels():
+    from role_match import reconcile
+
+    turns = [dict(start=2 * i, end=2 * i + 2, speaker=slot) for i, slot in enumerate([1, 2, 2, 1])]
+    vectors = np.array([[1.0, 0.0], [1.0, 0.0], [0.0, 1.0], [0.0, 1.0]])
+    reconcile(turns, vectors, [0, 1, 2])
+    assert [t["speaker"] for t in turns] == [1, 1, 2, 2]
+    assert [t["activity_slot"] for t in turns] == [1, 2, 2, 1]
+    assert "_anchor" not in turns[-1]
+
+
+def test_simultaneous_stems_cannot_share_a_role_after_matching():
+    from role_match import reconcile
+
+    turns = [dict(start=2 * i, end=2 * i + 2, speaker=i + 1) for i in range(2)]
+    turns.extend(dict(start=4, end=6, speaker=i + 1, separated=True, _region=400) for i in range(2))
+    vectors = np.array([[1.0, 0.0], [0.0, 1.0], [0.8, 0.6], [1.0, 0.0]])
+    reconcile(turns, vectors, [0, 1])
+    assert [t["speaker"] for t in turns] == [1, 2, 2, 1]
+
+
+def test_channel_change_does_not_detach_a_leading_word():
+    scores = np.zeros((200, 8))
+    scores[:70, 0] = 1
+    scores[70:, 1] = 1
+    words = [
+        dict(start=0, end=0.7, text="Это"),
+        dict(start=0.7, end=1.2, text="очень"),
+        dict(start=1.2, end=2, text="просто."),
+    ]
+    turns = [dict(start=0, end=2, ru="Это очень просто.", words=words)]
+    assert len(poly.attribute(turns, scores, [0, 1])) == 1
+
+
+def test_overlay_short_noise_cannot_inject_an_impossible_caption(monkeypatch):
+    from types import SimpleNamespace
+
+    words = [SimpleNamespace(start=0, end=0.51, word="Неожиданно появился заголовок")]
+    segment = SimpleNamespace(avg_logprob=-0.2, no_speech_prob=0.1, text=words[0].word, words=words)
+    model = SimpleNamespace(transcribe=lambda *args, **kwargs: ([segment], None))
+    monkeypatch.setattr(poly, "separate", lambda clip, count, net: np.ones((count, len(clip))))
+    lines = poly.separated_lines(
+        model, np.ones(9600), np.ones((60, 2), bool), [0, 1], 0, {}, Encoder(), None
+    )
+    assert not lines

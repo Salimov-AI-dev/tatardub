@@ -538,7 +538,9 @@ def render(
     if turns and "speaker" in turns[0]:
         from polyphony import enroll
 
-        roles = enroll(original, turns)
+        roles = enroll(original, turns, automatic=not report["speaker_request"])
+        if any("activity_slot" in t for t in turns):
+            report["diarization"] = "ERes2NetV2 · границы Nemotron-3"
     report["turns"] = turns
     from scene_audio import restore
 

@@ -146,7 +146,11 @@ def separated_lines(model, segment, mask, people, offset, centers, encoder, net)
             if word.end > word.start and word.word.strip()
         ]
         text = " ".join(t["text"] for t in words)
-        if not re.search("[А-Яа-яЁё]", text) or is_call(text):
+        # A long caption generated from a brief noisy stem is unreliable.
+        # Reject the separated candidate as a whole; keep the mix transcript.
+        letters = len(re.findall("[А-Яа-яЁё]", text))
+        too_fast = b - a < 120 and letters > 22 * (b - a) / 100
+        if not letters or is_call(text) or too_fast:
             continue
         result.append(
             dict(
@@ -181,11 +185,23 @@ def attribute(turns, scores, valid):
                 if len(following) and following.mean(0).max() > 0.65:
                     probs = following.mean(0)
             label = valid[int(probs.argmax())] + 1
-            if groups and (
-                label == groups[-1]["speaker"]
-                or probs.max() < 0.36
-                or word["start"] - groups[-1]["start"] < 0.4
-                or turn["end"] - word["start"] < 0.32
+            if (
+                groups
+                and (
+                    label == groups[-1]["speaker"]
+                    or probs.max() < 0.36
+                    # Keep brief continuous clauses together when only the
+                    # activity channel changes inside a word group.
+                    or (
+                        len(turn["words"]) <= 5
+                        and turn["end"] - turn["start"] < 2.6
+                        and word["text"][:1].islower()
+                        and word["start"] - groups[-1]["end"] < 0.3
+                        and not groups[-1]["ru"].endswith((".", "?", "!", "…"))
+                    )
+                    or word["start"] - groups[-1]["start"] < 0.4
+                    or turn["end"] - word["start"] < 0.32
+                )
             ):
                 last = groups[-1]
                 last["end"] = word["end"]
@@ -251,6 +267,16 @@ def replace_interval(turns, left, right, lines, mask):
     return sorted(result, key=lambda t: t["start"])
 
 
+def role_encoder():
+    from fetch_roles import PATH
+
+    if PATH.is_file():
+        from role_match import ERes2NetV2
+
+        return ERes2NetV2()
+    return SpeakerEncoder()
+
+
 def analyze(model, x, turns, report, stage):
     stage("diarize", 55)
     scores = activity(x)
@@ -271,7 +297,7 @@ def analyze(model, x, turns, report, stage):
     spans = regions(mask)
     nets = {}
     if spans:
-        encoder = SpeakerEncoder()
+        encoder = role_encoder()
         centers = anchors(x, mask, encoder)
     for i, (a, b, people) in enumerate(spans):
         stage("overlap", 56 + round(3 * i / len(spans)))
@@ -288,6 +314,8 @@ def analyze(model, x, turns, report, stage):
         if len(lines) != count:
             item["status"] = "uncertain"
             continue
+        for line in lines:
+            line["_region"] = a
         candidate = replace_interval(out, a / 100, b / 100, lines, mask)
         if any(
             not (t.get("separated") and u.get("separated")) and u["start"] - t["start"] < 0.23
@@ -307,14 +335,34 @@ def analyze(model, x, turns, report, stage):
         if not t.get("separated"):
             a, b = round(t["start"] * 100), round(t["end"] * 100)
             solo = mask[a:b, k] & (mask[a:b].sum(1) == 1)
+            # Bridge unvoiced consonants and pauses only in the absence
+            # of other speakers or detected nonverbal events.
+            spans = runs(solo)
+            for (_, left), (right, _) in zip(spans, spans[1:], strict=False):
+                if (
+                    right - left <= 30
+                    and not mask[a + left : a + right].any()
+                    and not any(
+                        event_start < (a + right) / 100 and event_end > (a + left) / 100
+                        for event_start, event_end, _ in report["detected_events"]
+                    )
+                ):
+                    solo[left:right] = True
             start, end = max(runs(solo), key=lambda p: p[1] - p[0], default=(0, 0))
             if end - start >= 18:
                 t["_solo"] = ((a + int(start)) / 100, (a + int(end)) / 100)
     return out
 
 
-def enroll(original, turns):
-    encoder = SpeakerEncoder()
+def enroll(original, turns, *, automatic=False):
+    encoder = role_encoder() if automatic else SpeakerEncoder()
+    if automatic:
+        from role_match import ERes2NetV2, match_roles
+
+        if isinstance(encoder, ERes2NetV2):
+            match_roles(original, turns, encoder)
+    for t in turns:
+        t.pop("_region", None)
     roles = {}
     for k in sorted({t["speaker"] for t in turns}):
         solo = {}
@@ -331,7 +379,8 @@ def enroll(original, turns):
                     solo[i] = original[round(a * RATE) : round(b * RATE)]
                 a, b = t["start"], t["end"]
                 fallback[i] = original[round(max(0, a - 0.1) * RATE) : round((b + 0.1) * RATE)]
-        for source, samples in (("solo", solo), ("stem", stems), ("mixed", fallback)):
+        anchors = {i: clip for i, clip in solo.items() if turns[i].pop("_anchor", False)}
+        for source, samples in (("solo", anchors or solo), ("stem", stems), ("mixed", fallback)):
             if samples:
                 try:
                     roles[k] = profile(samples, encoder)
