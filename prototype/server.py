@@ -109,6 +109,10 @@ def voice_modes() -> list[str]:
         installed("translation")
         and (ROOT.parent / "tatardub-lab/.cache/tools/llama-b12977/llama-server.exe").is_file()
     ):
+        from fetch_voxtream import ready
+
+        if ready():
+            modes.append("voxtream")
         if installed("voice") and (ROOT / ".cache/dub/voxcpm-runtime/voxcpm").is_dir():
             modes.append("anadil")
         if all((seed / name).is_file() for name in FILES):
@@ -167,7 +171,7 @@ class Options(BaseModel):
     background: int | None = Field(default=None, ge=0, le=255)
     speakers: int = Field(ge=0, le=6)
     consent: bool = Field(strict=True)
-    voice_mode: Literal["classic", "profile", "anadil", "seed"] = "classic"
+    voice_mode: Literal["classic", "profile", "anadil", "seed", "voxtream"] = "classic"
 
 
 async def execute(folder: Path, opts: Options):
@@ -201,7 +205,8 @@ async def execute(folder: Path, opts: Options):
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
             await asyncio.wait_for(
-                proc.wait(), timeout=7200 if opts.voice_mode in {"anadil", "seed"} else 1800
+                proc.wait(),
+                timeout=7200 if opts.voice_mode in {"anadil", "seed", "voxtream"} else 1800,
             )
     finally:
         if proc is not None and proc.returncode is None:

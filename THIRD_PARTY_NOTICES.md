@@ -1,5 +1,12 @@
 # Third-party notices
 
+VoXtream3 uses the [VoXtream runtime](https://github.com/herimor/voxtream)
+with local changes to the English registry and Windows eSpeak loading,
+[VoXtream3 weights](https://huggingface.co/herimor/voxtream3) (CC BY-NC 4.0),
+[Mimi](https://huggingface.co/kyutai/moshiko-pytorch-bf16) (CC BY 4.0 model card),
+[ReDimNet2](https://github.com/PalabraAI/redimnet2) and eSpeak NG.
+Downloaded locally for private evaluation with consent. No weights bundled.
+
 Automatic character matching can load 3D-Speaker ERes2NetV2 from the
 [sherpa-onnx speaker release](https://github.com/k2-fsa/sherpa-onnx/releases/tag/speaker-recongition-models).
 No weights are bundled. Local evaluation only pending review of the upstream

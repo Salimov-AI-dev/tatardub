@@ -556,13 +556,17 @@ def render(
     report["voices"] = [{"speaker": k, "seconds": round(len(w) / RATE, 2)} for k, w in refs.items()]
     stage("translate", 65)
     mode = report["voice_mode"]
-    if mode in {"anadil", "seed"}:
+    if mode in {"anadil", "seed", "voxtream"}:
         report["translator"] = "Hy-MT3-7B"
         translate_hy(turns, folder, stage, report)
     else:
         report["translator"] = "NLLB-600M"
         translate(turns)
-    if mode == "anadil":
+    if mode == "voxtream":
+        from voxtream_tts import synthesize
+
+        audio = synthesize(original, turns, duration, report, stage, roles, folder)
+    elif mode == "anadil":
         del refs
         audio = direct_speech(original, turns, duration, report, stage, roles)
     else:
@@ -728,7 +732,9 @@ def main() -> None:
     parser.add_argument("--background", type=int)
     parser.add_argument("--separator", choices=tuple(SEPARATORS), default="mdx-voc-ft")
     parser.add_argument(
-        "--voice-mode", choices=("classic", "profile", "anadil", "seed"), default="classic"
+        "--voice-mode",
+        choices=("classic", "profile", "anadil", "seed", "voxtream"),
+        default="classic",
     )
     parser.add_argument("--experimental-holds", action="store_true")
     parser.add_argument("--voice-consent", action="store_true", required=True)

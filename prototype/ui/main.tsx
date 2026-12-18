@@ -46,8 +46,9 @@ type Line = {
   timing_warning?: boolean;
   hold?: { vowel: string; applied?: number };
 };
-type VoiceMode = "classic" | "profile" | "anadil" | "seed";
+type VoiceMode = "voxtream" | "classic" | "profile" | "anadil" | "seed";
 const modeNames: Record<VoiceMode, string> = {
+  voxtream: "VoXtream3 · прямой синтез",
   anadil: "Anadil · прямой синтез",
   seed: "Seed-VC · перенос тембра",
   profile: "OpenVoice · с подбором",
@@ -552,7 +553,7 @@ function App() {
                 <progress max={100} value={job?.progress ?? 0} />
                 <b>{job?.stage ? stages[job.stage] : "Запускаем обработчик"}</b>
                 {job?.turns && (job.stage === "translate" ||
-                  (job.stage === "speech" && job.voice_mode === "anadil")) && (
+                  (job.stage === "speech" && (job.voice_mode === "anadil" || job.voice_mode === "voxtream"))) && (
                   <p>Готово реплик — {job.turns.filter(t =>
                     job.stage === "translate" ? t.tt : t.timing_warning !== undefined
                   ).length} из {job.turns.length}</p>
@@ -603,7 +604,8 @@ function App() {
                   </select>
                 </label>
                 <small>
-                  {mode === "anadil" ? "Hy-MT3 переводит реплики. Anadil озвучивает их по образцу голоса каждого персонажа."
+                  {mode === "voxtream" ? "Hy-MT3 переводит реплики. VoXtream3 озвучивает их по образцам персонажей. Для каждого голоса желательно от трёх секунд чистой речи."
+                    : mode === "anadil" ? "Hy-MT3 переводит реплики. Anadil озвучивает их по образцу голоса каждого персонажа."
                     : mode === "seed" ? "Hy-MT3 переводит реплики. Seed-VC переносит тембр персонажа на речь Silero."
                     : mode === "profile" ? "NLLB и OpenVoice с автоматическим подбором голоса Silero для каждой роли."
                     : "NLLB, Silero и перенос тембра через OpenVoice."}

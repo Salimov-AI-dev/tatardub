@@ -1,5 +1,11 @@
 # Changelog
 
+## VoXtream3 — 2026-12-19
+
+- Integrated local Tatar synthesis and per-role prompt reuse into Studio.
+- Prefer VoXtream3 in the UI when installed. Retain Anadil and existing API modes.
+- Added pinned downloads, offline Windows setup, consent checks via the existing worker and regression tests.
+
 ## Automatic voice identity — 2026-12-19
 
 - Replaced timing-based character assignment with ERes2NetV2 on isolated speech.
