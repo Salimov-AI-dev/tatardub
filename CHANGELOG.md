@@ -1,5 +1,13 @@
 # Changelog
 
+## Local translation and Tatar speech trials — 2026-12-18
+
+Added pinned resumable model downloads, an offline Hy-MT3 vs NLLB comparison,
+and direct Anadil synthesis using the same held-out voice setup as a fresh
+Silero + Seed-VC control. Separate local pages cover source voices, written
+translation, pronunciation, timbre and a pause comparison. Recorded owner
+feedback on the OmniVoice trial. Studio defaults remain unchanged.
+
 ## Local voice study — 2026-12-17
 
 Added a private, standalone OmniVoice Tatar synthesis path using the same ordered

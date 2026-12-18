@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'unsafe-inline';style-src 'unsafe-inline';media-src data:">
+<title>TatarDub · Образцы · __TITLE__</title>
+<style>
+*{box-sizing:border-box}body{max-width:950px;margin:3vh auto;padding:18px;background:#111720;color:#ecf0f8;font:17px/1.48 "Segoe UI",sans-serif}a,b{color:#9de3ce}a{text-decoration:none}a:hover{text-decoration:underline}h1{font-size:clamp(24px,4vw,36px);line-height:1.2;margin:24px 0 8px}p{color:#c3ccdb;margin:4px 0 12px}
+section{padding:18px;margin:18px 0;border:1px solid #374052;border-radius:17px;background:#1a222f}h2{font-size:22px;margin:0 0 14px}article{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,315px),1fr));gap:22px}audio{display:block;width:100%;margin:12px 0}aside div+div{border-top:1px solid #374052;padding-top:12px}aside b{color:#b6cdf7}
+</style></head>
+<body>
+<a href="index.html">← TatarDub · __TITLE__</a>
+<h1>Проверка образцов голоса</h1>
+<p>Здесь только русская речь. Послушайте образец, затем реплики в той же карточке. Один ли это персонаж? Отметьте в чате номер голоса, если слышите другого героя, музыку или сильный шум.</p>
+__CARDS__
+<script>
+const tracks=document.querySelectorAll("audio");
+for(const a of tracks)a.onplay=()=>{for(const other of tracks)if(other!==a)other.pause()};
+</script>
+</body></html>

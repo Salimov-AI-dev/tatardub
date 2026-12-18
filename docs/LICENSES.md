@@ -3,6 +3,15 @@
 Предварительная техническая проверка; это не завершённый юридический аудит.
 В public production пока не допущена ни одна модель.
 
+Для [отдельной проверки](QUALITY_TRIAL.md) от 18 декабря 2026 года зафиксированы
+лицензии в карточках [Hy-MT3-7B GGUF](https://huggingface.co/tencent/Hy-MT3-7B-GGUF)
+и [VoxCPM2](https://huggingface.co/openbmb/VoxCPM2) (Apache-2.0), а также
+[Anadil Tatar TTS](https://huggingface.co/Anadilorg/Anadil_Tatar_TTS) (MIT).
+Код [VoxCPM](https://github.com/OpenBMB/VoxCPM) распространяется по Apache-2.0.
+Права на корпус одного диктора, на голоса и на выдачу результатов в публичном
+сервисе требуют отдельной проверки. Исследование остаётся локальным.
+Ограничения NLLB, Silero и Seed-VC продолжают применяться к контрольным записям.
+
 Прямой синтез, локальное исследование (17 декабря 2026 года):
 
 - В [карточке автора OmniVoice](https://huggingface.co/k2-fsa/OmniVoice#license)

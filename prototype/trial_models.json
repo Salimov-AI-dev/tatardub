@@ -1,0 +1,65 @@
+[
+  {
+    "repo": "tencent/Hy-MT3-7B-GGUF",
+    "rev": "4447cb3fa166b0a9b7219fe942a7fa979ac46423",
+    "file": "Hy-MT3-7B-Q4_K_M.gguf",
+    "size": 5145531232,
+    "digest": "e08a5098918c6615e1a84fbe714637237bfdc832e17761bdde4bb65878eb17c9"
+  },
+  {
+    "repo": "Anadilorg/Anadil_Tatar_TTS",
+    "rev": "4abc75016a6e0b719ef6b4d9f954f501631f516e",
+    "file": "lora_config.json",
+    "size": 557,
+    "digest": "17f953215ed055398e59a1eacd84c803c1563bab"
+  },
+  {
+    "repo": "Anadilorg/Anadil_Tatar_TTS",
+    "rev": "4abc75016a6e0b719ef6b4d9f954f501631f516e",
+    "file": "lora_weights.safetensors",
+    "size": 72397184,
+    "digest": "4a296e1e37f7852ed98c4da779e269930f7f41eba4b787a0af2c2e095106bd20"
+  },
+  {
+    "repo": "openbmb/VoxCPM2",
+    "rev": "7936080b41163874f38610f46f438e2c0757f9fd",
+    "file": "config.json",
+    "size": 4336,
+    "digest": "792f1c223ed607f9e508c0a0deb15dd9532483be"
+  },
+  {
+    "repo": "openbmb/VoxCPM2",
+    "rev": "7936080b41163874f38610f46f438e2c0757f9fd",
+    "file": "tokenizer.json",
+    "size": 3676772,
+    "digest": "41a5c2a8dba4058dd1ad73fb898abf5e4f64f0f9"
+  },
+  {
+    "repo": "openbmb/VoxCPM2",
+    "rev": "7936080b41163874f38610f46f438e2c0757f9fd",
+    "file": "tokenizer_config.json",
+    "size": 5059,
+    "digest": "fecf4cdae73b57053cac2ad34c67febbe4e4f08b"
+  },
+  {
+    "repo": "openbmb/VoxCPM2",
+    "rev": "7936080b41163874f38610f46f438e2c0757f9fd",
+    "file": "special_tokens_map.json",
+    "size": 1632,
+    "digest": "8619dda6f3eb6d60d0a1bb274820054e46f41699"
+  },
+  {
+    "repo": "openbmb/VoxCPM2",
+    "rev": "7936080b41163874f38610f46f438e2c0757f9fd",
+    "file": "audiovae.pth",
+    "size": 376951122,
+    "digest": "94b5d51e107e0507d4acc976cfdadb64edd6fd06d1f751dadbf2fd1594274bf1"
+  },
+  {
+    "repo": "openbmb/VoxCPM2",
+    "rev": "7936080b41163874f38610f46f438e2c0757f9fd",
+    "file": "model.safetensors",
+    "size": 4580080592,
+    "digest": "f7f964cfa9da23653baec6e6f7750719977ad944ed9f95fe52fe3a620506891d"
+  }
+]

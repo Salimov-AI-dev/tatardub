@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';script-src 'unsafe-inline';style-src 'unsafe-inline';media-src data:">
+<title>TatarDub · Проверка</title>
+<style>
+*{box-sizing:border-box}body{max-width:980px;margin:0 auto;padding:24px 18px;background:#111720;color:#ecf0f8;font:16px/1.48 "Segoe UI",sans-serif}header,nav,.row,.foot,aside{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+b,small,a{color:#9de3ce}header,.foot{justify-content:space-between}a{text-decoration:none}a:hover{text-decoration:underline}h1{font-size:clamp(23px,4vw,32px);line-height:1.2;margin:24px 0 6px}p,label{color:#b4bdce;margin:5px 0 13px}label{display:block;font-size:15px}
+section,article{padding:18px;border:1px solid #374052;border-radius:17px;background:#1a222f}main{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:13px;margin:14px 0}article p,section p{color:#ecf0f8;font-size:17px;margin:9px 0 0}
+h2{font-size:21px;margin:5px 0 10px}button,select,input,textarea{font:inherit;color:inherit;background:#253041;border-radius:10px;padding:10px 14px;border:1px solid #465269;min-height:44px}
+button,summary,select{cursor:pointer}button:disabled{opacity:.5;cursor:default}button.active,.primary{background:#9de3ce;color:#0d2520;border-color:#9de3ce;font-weight:600}button.rated{border-color:#9de3ce}button:hover,select:focus-visible,button:focus-visible{border-color:#c3ffe8}
+nav{margin:20px 0;gap:7px}nav button{flex:1;padding:7px;min-width:36px}main label{margin:16px 0 0;flex:1;min-width:min(100%,120px)}
+select,textarea,input{display:block;width:100%;margin-top:5px;color:#fff}audio{display:block;width:100%;margin:12px 0;min-height:42px}
+textarea{min-height:190px;margin:16px 0}details{margin-top:25px}summary{font-size:19px;color:#9de3ce}aside label{flex:1;min-width:min(100%,250px)}small{font-size:14px}article span,section span{color:#9baac0;font-size:14px;margin-right:8px}article .row{align-items:flex-end}footer{margin-top:20px}
+</style></head>
+<body>
+<header><a href="index.html">← TatarDub</a><small id="meter"></small></header>
+<h1 id="heading"></h1><p id="guide"></p>
+<nav id="nav" aria-label="Номер пробы"></nav>
+<section id="source"></section>
+<main id="options"></main>
+<aside id="ballot"></aside>
+<div class="foot"><button id="back">← Назад</button><button class="primary" id="next">Дальше →</button></div>
+<details id="answers"><summary>Мои оценки</summary><textarea id="result" lang="ru" readonly aria-label="Результаты"></textarea>
+<div class="row"><button id="copy" class="primary">Скопировать</button><small id="status" role="status"></small></div></details>
+<footer><p>До закрытия страницы скопируйте оценки в чат. Ваши заметки остаются в этой вкладке.</p></footer>
+<script>
+const data=__DATA__,voice=data.mode==="voice",items=data.cases,$=id=>document.getElementById(id);
+const votes=items.map(()=>({})), scores=Array.from({length:10},(_,i)=>String(10-i));
+let current=0;
+const title=data.scene+" · "+(voice?"Произношение":"Перевод");
+document.title="TatarDub · "+title;
+$("heading").textContent=title;
+$("guide").textContent=voice?"Сначала оцените татарское произношение. Отдельно отметьте сходство голоса с русским образцом.":"Сравните смысл и естественность реплик. Внутри одной сцены буквы обозначают один и тот же вариант.";
+function elem(parent,tag,text){
+ const node=document.createElement(tag);if(text!==undefined)node.textContent=text;parent.append(node);return node
+}
+function field(box,key,name,values){
+ const label=elem(box,"label",name),f=elem(label,values?"select":"input");
+ f.id=key;
+ if(values){f.add(new Option("—",""));for(const value of values)f.add(new Option(values===scores?value+" из 10":value,value))}
+ else{f.placeholder=voice?"Слово, ударение, звук, пауза…":"Где изменились смысл или интонация…";f.maxLength=400}
+ f.value=votes[current][key]||"";
+ f.oninput=()=>{votes[current][key]=f.value;refresh()}
+}
+function player(box,wav){
+ const a=elem(box,"audio");a.controls=true;a.preload="metadata";a.src="data:audio/wav;base64,"+wav;
+ a.onplay=()=>document.querySelectorAll("audio").forEach(other=>{if(a!==other)other.pause()})
+}
+function lines(box,texts,roles){
+ texts.forEach((value,i)=>{const p=elem(box,"p");elem(p,"span",roles[i]+" ·");p.append(value)})
+}
+function refresh(){
+ const has=v=>Object.values(v).some(Boolean);
+ $("meter").textContent="Ответов: "+votes.filter(has).length+" из "+items.length;
+ [...$("nav").children].forEach((b,i)=>{b.className=i===current?"active":has(votes[i])?"rated":"";b.setAttribute("aria-current",String(i===current))});
+ $("result").value=[title,...votes.map((v,i)=>{
+  const choices=["A","B"].map(k=>[v["score"+k]?k+" "+(voice?"дикция ":"")+v["score"+k]+"/10":"",v["tone"+k]?k+" сходство "+v["tone"+k]+"/10":""].filter(Boolean).join(", "));
+  return [i+1,v.pick||(!has(v)?"—":""),...choices,v.note].filter(Boolean).join(" · ")
+ })].join("\n");$("status").textContent=""
+}
+function show(i){
+ document.querySelectorAll("audio").forEach(a=>a.pause());current=i;
+ const t=items[i],source=$("source"),main=$("options"),panel=$("ballot");
+ [source,main,panel].forEach(box=>box.replaceChildren());
+ elem(source,"small",voice?"Голос "+t.role+(t.ru?" · Оригинал":" · Образец тембра, другая фраза"):(data.scene==="Диалоги"?"Сцена ":"Реплика ")+(i+1)+" · Русский текст");
+ elem(source,"h2",t.title).lang=voice?"tt":"ru";
+ if(voice){if(t.ru)elem(source,"p",t.ru);player(source,t.audio[0]);if(t.pause)elem(source,"p","Отдельная проба ритма. В каком варианте пауза между восклицаниями звучит естественнее?")}
+ else lines(source,t.ru,t.roles);
+ const variants=voice?t.audio.slice(1):t.texts;
+ variants.forEach((v,j)=>{
+  const k="AB"[j],card=elem(main,"article");
+  elem(card,"b",variants.length>1?"Вариант "+k:"Запись A");
+  if(voice)player(card,v);else {card.lang="tt";lines(card,v,t.roles)}
+  const fields=elem(card,"div");fields.className="row";
+  field(fields,"score"+k,voice?"Произношение":"Перевод",scores);
+  if(voice)field(fields,"tone"+k,"Сходство",scores)
+ });
+ if(variants.length>1)field(panel,"pick",voice?"Лучше звучит":"Лучше переведено",["A","B","Оба","Ни один","Затрудняюсь"]);
+ field(panel,"note","Комментарий");
+ $("back").disabled=i===0;$("next").textContent=i===items.length-1?"Мои оценки ↓":"Дальше →";refresh()
+}
+items.forEach((_,i)=>{elem($("nav"),"button",i+1).onclick=()=>show(i)});
+$("back").onclick=()=>show(current-1);
+$("next").onclick=()=>{if(current<items.length-1)show(current+1);else{$("answers").open=true;$("answers").scrollIntoView()}};
+$("copy").onclick=async()=>{$("result").select();try{await navigator.clipboard.writeText($("result").value);$("status").textContent="Скопировано"}catch{$("status").textContent="Нажмите Ctrl+C"}};
+show(0);
+</script></body></html>

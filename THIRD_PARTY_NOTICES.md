@@ -1,5 +1,11 @@
 # Third-party notices
 
+Offline quality trials use Tencent Hy-MT3-7B-GGUF (Apache-2.0), OpenBMB
+VoxCPM2 and VoxCPM (Apache-2.0) and the Anadilorg Tatar TTS adapter (MIT).
+See [model sources and restrictions](docs/LICENSES.md) and
+`prototype/trial_models.json` for the pinned files. Weights and recordings
+are excluded from the repository.
+
 The private direct speech experiment uses OmniVoice (Zhu et al., k2-fsa;
 code Apache-2.0, pretrained weights CC-BY-NC), an ONNX conversion by
 gluschenko and the ONNX Community export of the Higgs audio codec.
