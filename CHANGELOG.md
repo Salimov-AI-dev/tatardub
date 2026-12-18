@@ -8,6 +8,10 @@ Silero + Seed-VC control. Separate local pages cover source voices, written
 translation, pronunciation, timbre and a pause comparison. Recorded owner
 feedback on the OmniVoice trial. Studio defaults remain unchanged.
 
+Completed both CPU trials, verified the local questionnaires and repeat run,
+and recorded timing and held-out WavLM checks for seven lines. Human
+evaluation of the new models is pending.
+
 ## Local voice study — 2026-12-17
 
 Added a private, standalone OmniVoice Tatar synthesis path using the same ordered

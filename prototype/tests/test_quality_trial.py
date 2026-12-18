@@ -12,6 +12,7 @@ import quality_review
 import quality_set
 from reference_review import show_references
 from anadil_trial import synthesize
+from check_quality import match
 from quality_review import aligned, dashboard, publish, wav
 from quality_set import check_folder, first_pause, read
 from voices import RATE
@@ -49,6 +50,13 @@ def test_pause_ignores_outer_silence():
     assert first_pause(audio) == round(28 * hop / RATE, 3)
     with pytest.raises(ValueError):
         first_pause(np.ones(RATE))
+
+
+def test_role_match_excludes_other_lines_of_same_role():
+    v = np.array([1.0, 0.0])
+    originals = {"a": np.array([0.6, 0.8]), "b": v, "c": np.array([0.8, 0.6])}
+    assert match(v, "a", {"a": 1, "b": 1, "c": 2}, originals) == {"target": 0.6, "other": 0.8}
+    assert match(v, "a", dict.fromkeys(originals, 1), originals)["other"] is None
 
 
 def test_reference_page_excludes_target_from_voice_and_escapes_text(study):
