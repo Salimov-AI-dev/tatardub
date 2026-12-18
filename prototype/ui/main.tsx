@@ -44,13 +44,20 @@ type Line = {
   timing_warning?: boolean;
   hold?: { vowel: string; applied?: number };
 };
+type VoiceMode = "classic" | "profile" | "anadil" | "seed";
+const modeNames: Record<VoiceMode, string> = {
+  anadil: "Anadil · прямой синтез",
+  seed: "Seed-VC · перенос тембра",
+  profile: "OpenVoice · с подбором",
+  classic: "OpenVoice · обычный",
+};
 type Progress = {
   meta: Meta;
   status: string;
   stage?: string;
   progress?: number;
   message?: string;
-  voice_mode?: "classic" | "profile";
+  voice_mode?: VoiceMode;
   voices?: { speaker: number; seconds: number; review?: string[] }[];
   turns?: Line[];
   elapsed?: number;
@@ -63,6 +70,7 @@ const stages: Record<string, string> = {
   separate: "Отделяем речь от музыки и эффектов",
   recognize: "Распознаём русскую речь",
   speakers: "Различаем голоса",
+  references: "Выбираем образцы голосов персонажей",
   translate: "Переводим на татарский",
   audition: "Сравниваем голосовые пробы для каждой роли",
   speech: "Синтезируем речь",
@@ -102,8 +110,11 @@ function App() {
   const [track, setTrack] = useState(0),
     [bed, setBed] = useState(-1),
     [voices, setVoices] = useState(0);
-  const [profile, setProfile] = useState(false);
-  const [canCast, setCanCast] = useState(false);
+  const [mode, setMode] = useState<VoiceMode>("classic");
+  const [modes, setModes] = useState<VoiceMode[]>(["classic"]);
+  const [history, setHistory] = useState<{
+    id: string; created: number; duration: number; voice_mode: VoiceMode;
+  }[]>([]);
   const [ok, setOk] = useState(false),
     [name, setName] = useState(""),
     [error, setError] = useState("");
@@ -127,7 +138,13 @@ function App() {
       .then(async (data) => {
         setOnline(true);
         setSample(data.sample);
-        setCanCast(data.voice_modes?.includes("profile") ?? false);
+        const available = (Object.keys(modeNames) as VoiceMode[]).filter(
+          (m) => data.voice_modes?.includes(m),
+        );
+        if (available.length) {
+          setModes(available);
+          setMode(available[0]);
+        }
         const key = localStorage.getItem("clip");
         if (key && /^[a-f0-9]{32}$/.test(key)) {
           try {
@@ -143,6 +160,13 @@ function App() {
         setError("Локальный обработчик недоступен. Перезапустите TatarDub."),
       );
   }, []);
+  useEffect(() => {
+    if (!online || clip) return;
+    let active = true;
+    api("history").then(items => { if (active) setHistory(items); })
+      .catch(() => { if (active) setHistory([]); });
+    return () => { active = false; };
+  }, [online, clip]);
   useEffect(() => {
     if (!base || !run) return;
     let active = true;
@@ -201,12 +225,25 @@ function App() {
           track,
           background: bed === -1 ? null : bed,
           speakers: voices,
-          voice_mode: profile ? "profile" : "classic",
+          voice_mode: mode,
           consent: ok,
         }),
       });
       setJob(result);
     });
+  }
+  function newClip() {
+    player.current?.pause();
+    localStorage.removeItem("clip");
+    setClip(null);
+    setJob(null);
+    setName("");
+    setError("");
+    setOk(false);
+    setOriginal(false);
+    setBed(-1);
+    setVoices(0);
+    setHistory([]);
   }
   function reset() {
     if (
@@ -225,12 +262,7 @@ function App() {
         player.current.load();
       }
       await api(base, { method: "DELETE" });
-      localStorage.removeItem("clip");
-      setClip(null);
-      setJob(null);
-      setName("");
-      setOk(false);
-      setOriginal(false);
+      newClip();
     });
   }
   const heading = done
@@ -343,6 +375,27 @@ function App() {
                     <ChevronRight size={20} />
                   </button>
                 )}
+                {history.length > 0 && (
+                  <section>
+                    <h2>Готовые видео</h2>
+                    <small>Хранятся на этом компьютере до 48 часов после загрузки.</small>
+                    {history.map(item => (
+                      <button className="demo" key={item.id} disabled={busy}
+                        onClick={() => void act(async () => {
+                          const saved: Progress = await api("clips/" + item.id);
+                          choose(saved.meta);
+                          setJob(saved);
+                          localStorage.setItem("clip", item.id);
+                        })}>
+                        <Film size={19} />
+                        <span><b>{modeNames[item.voice_mode]}</b>
+                          <small>{new Date(item.created * 1000).toLocaleString("ru-RU")} · {stamp(item.duration)}</small>
+                        </span>
+                        <ChevronRight size={20} />
+                      </button>
+                    ))}
+                  </section>
+                )}
               </>
             ) : (
               <>
@@ -379,12 +432,15 @@ function App() {
                     МБ
                   </small>
                 </div>
+                {done && <button className="demo" onClick={newClip} disabled={busy}>
+                  <UploadCloud size={20} /> Загрузить другое видео <ChevronRight size={20} />
+                </button>}
                 <button className="quiet" disabled={busy} onClick={reset}>
                   <Trash2 size={16} />
                   {run
                     ? "Остановить и удалить"
                     : done
-                      ? "Удалить и начать заново"
+                      ? "Удалить это видео"
                       : "Удалить из студии"}
                 </button>
               </>
@@ -408,9 +464,10 @@ function App() {
                       : "Фон взят с отдельной дорожки."}
                   </p>
                 )}
-                {job.voice_mode === "profile" && (
+                {job.voice_mode && <p>{modeNames[job.voice_mode]}</p>}
+                {job.voice_mode && job.voice_mode !== "classic" && (
                   <div className="casting">
-                    <b>Голосовые пробы</b>
+                    <b>Образцы персонажей</b>
                     {job.voices?.map((role) => (
                       <small key={role.speaker}>
                         Голос {role.speaker} · {role.seconds.toFixed(1)} с образца
@@ -458,6 +515,12 @@ function App() {
                 </h2>
                 <progress max={100} value={job?.progress ?? 0} />
                 <b>{job?.stage ? stages[job.stage] : "Запускаем обработчик"}</b>
+                {job?.turns && (job.stage === "translate" ||
+                  (job.stage === "speech" && job.voice_mode === "anadil")) && (
+                  <p>Готово реплик — {job.turns.filter(t =>
+                    job.stage === "translate" ? t.tt : t.timing_warning !== undefined
+                  ).length} из {job.turns.length}</p>
+                )}
                 {job?.stage === "separate" && job.chunks_total && (
                   <p>
                     Готово фрагментов — {job.chunks_done} из {job.chunks_total}
@@ -493,22 +556,21 @@ function App() {
                     <small>Тембры из исходной дорожки</small>
                   </span>
                 </div>
-                {canCast && <label>
-                  Подбор голоса
+                <label>
+                  Режим дубляжа
                   <select
-                    value={profile ? "profile" : "classic"}
-                    onChange={(e) => setProfile(e.target.value === "profile")}
+                    value={mode}
+                    onChange={(e) => setMode(e.target.value as VoiceMode)}
                   >
-                    <option value="classic">Обычный</option>
-                    <option value="profile">С голосовыми пробами</option>
+                    {modes.map(m => <option key={m} value={m}>{modeNames[m]}</option>)}
                   </select>
-                </label>}
-                {profile && (
-                  <small>
-                    Для каждой роли сравним два варианта с оригиналом и выберем
-                    один на весь отрывок. Это займёт больше времени.
-                  </small>
-                )}
+                </label>
+                <small>
+                  {mode === "anadil" ? "Hy-MT3 переводит реплики. Anadil озвучивает их по образцу голоса каждого персонажа."
+                    : mode === "seed" ? "Hy-MT3 переводит реплики. Seed-VC переносит тембр персонажа на речь Silero."
+                    : mode === "profile" ? "NLLB и OpenVoice с автоматическим подбором голоса Silero для каждой роли."
+                    : "NLLB, Silero и перенос тембра через OpenVoice."}
+                </small>
                 <label>
                   Число говорящих
                   <select

@@ -1,5 +1,11 @@
 # Changelog
 
+## Studio upload and direct synthesis — 2026-12-18
+
+Enabled Hy-MT3 with Anadil or Seed-VC for uploaded clips. Kept OpenVoice
+profiles and the original API default. Added per-line progress and a
+session-scoped list of completed renders. Recorded listener feedback.
+
 ## Local translation and Tatar speech trials — 2026-12-18
 
 Added pinned resumable model downloads, an offline Hy-MT3 vs NLLB comparison,

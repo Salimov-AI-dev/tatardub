@@ -93,12 +93,35 @@ def owned(request: Request, key: str) -> Path:
     raise HTTPException(404, "Задача не найдена или срок хранения истёк.")
 
 
+def voice_modes() -> list[str]:
+    from fetch_trial import STAGES, local_path
+    from fetch_seed import ROOT as seed, FILES
+
+    modes = ["classic", "profile"]
+
+    def installed(group):
+        return all(
+            local_path(a).is_file() and local_path(a).stat().st_size == a["size"]
+            for a in STAGES[group]
+        )
+
+    if (
+        installed("translation")
+        and (ROOT.parent / "tatardub-lab/.cache/tools/llama-b12977/llama-server.exe").is_file()
+    ):
+        if installed("voice") and (ROOT / ".cache/dub/voxcpm-runtime/voxcpm").is_dir():
+            modes.append("anadil")
+        if all((seed / name).is_file() for name in FILES):
+            modes.append("seed")
+    return modes
+
+
 @app.get("/api/config")
 def config():
     return {
         "sample": SAMPLE.is_file(),
         "busy": LOCK.locked(),
-        "voice_modes": ["classic", "profile"],
+        "voice_modes": voice_modes(),
     }
 
 
@@ -144,12 +167,14 @@ class Options(BaseModel):
     background: int | None = Field(default=None, ge=0, le=255)
     speakers: int = Field(ge=0, le=6)
     consent: bool = Field(strict=True)
-    voice_mode: Literal["classic", "profile"] = "classic"
+    voice_mode: Literal["classic", "profile", "anadil", "seed"] = "classic"
 
 
 async def execute(folder: Path, opts: Options):
     args = [
         sys.executable,
+        "-X",
+        "utf8",
         str(HERE / "worker.py"),
         str(folder / "input"),
         "--out",
@@ -175,10 +200,19 @@ async def execute(folder: Path, opts: Options):
                 stderr=subprocess.STDOUT,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )
-            await asyncio.wait_for(proc.wait(), timeout=1800)
+            await asyncio.wait_for(
+                proc.wait(), timeout=7200 if opts.voice_mode in {"anadil", "seed"} else 1800
+            )
     finally:
         if proc is not None and proc.returncode is None:
-            proc.terminate()
+            import psutil
+
+            with contextlib.suppress(psutil.NoSuchProcess):
+                for child in psutil.Process(proc.pid).children(recursive=True):
+                    with contextlib.suppress(psutil.NoSuchProcess):
+                        child.terminate()
+            with contextlib.suppress(ProcessLookupError):
+                proc.terminate()
             await proc.wait()
         TASKS.pop(folder.name, None)
         LOCK.release()
@@ -189,6 +223,8 @@ async def start(request: Request, key: str, opts: Options):
     folder = owned(request, key)
     if not opts.consent:
         raise HTTPException(403, "Подтвердите разрешение на перенос голосов.")
+    if opts.voice_mode not in voice_modes():
+        raise HTTPException(422, "Модели выбранного режима не установлены.")
     meta = json.loads((folder / "metadata.json").read_text())
     tracks = {t["index"] for t in meta["tracks"]}
     if opts.track not in tracks or (
@@ -217,6 +253,35 @@ async def state(request: Request, key: str):
     ):
         result.update(status="failed", message="Обработка прервана. Загрузите отрывок заново.")
     return {"meta": meta, "status": "queued" if key in TASKS else "uploaded", **result}
+
+
+@app.get("/api/history")
+def history(request: Request):
+    results = []
+    for folder in JOBS.iterdir():
+        if folder.is_symlink() or not folder.is_dir():
+            continue
+        try:
+            owned(request, folder.name)
+            created = folder.stat().st_mtime
+            if time.time() - created >= EXPIRES:
+                continue
+            output = folder / "output"
+            if not (output / "dub.mp4").is_file():
+                continue
+            report = json.loads((output / "progress.json").read_text(encoding="utf-8"))
+            if report.get("status") == "completed":
+                results.append(
+                    dict(
+                        id=folder.name,
+                        created=created,
+                        duration=report["duration"],
+                        voice_mode=report.get("voice_mode", "classic"),
+                    )
+                )
+        except (HTTPException, OSError, KeyError, ValueError):
+            continue
+    return sorted(results, key=lambda t: t["created"], reverse=True)
 
 
 @app.get("/api/clips/{key}/file/{name}")

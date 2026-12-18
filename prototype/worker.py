@@ -215,6 +215,85 @@ def translate(turns: list[dict]) -> None:
         translator.close()
 
 
+def translate_hy(turns: list[dict], folder: Path, stage: Callable) -> None:
+    from tatardub_lab.hy_mt import HyMT
+    from fetch_trial import FILES, local_path
+
+    translator = HyMT(folder, local_path(FILES[0]), FILES[0]["digest"])
+    try:
+        for i, t in enumerate(turns, 1):
+            row = translator.translate_turn(t["ru"])
+            t.update(raw_tt=row["raw"], tt=row["text"], warnings=row["warnings"], edits=[])
+            stage("translate", 65 + round(9 * i / len(turns)))
+    finally:
+        translator.close()
+
+
+def direct_speech(
+    original: np.ndarray, turns: list[dict], duration: float, report: dict, stage: Callable
+) -> list[np.ndarray]:
+    from tatardub_lab.text import normalize_tatar
+    from anadil_trial import Anadil, synthesize
+    from quality_set import first_pause
+
+    stage("references", 75)
+    encoder = SpeakerEncoder()
+    roles = {}
+    for k in sorted({t["speaker"] for t in turns}):
+        samples = {
+            i: sample_turn(original, turns, i) for i, t in enumerate(turns) if t["speaker"] == k
+        }
+        roles[k] = profile(samples, encoder)
+    del encoder
+    report["voices"] = [
+        dict(
+            speaker=k,
+            seconds=round(len(p.audio) / RATE, 2),
+            reference_turns=list(p.indices),
+            review=["short_sample"] if p.limited else [],
+        )
+        for k, p in roles.items()
+    ]
+    stage("speech", 77)
+    model = Anadil()
+    prompts = {k: model.reference(p.audio) for k, p in roles.items()}
+    audio = []
+    for i, t in enumerate(turns):
+        text = normalize_tatar(t["tt"])
+        ref = prompts[t["speaker"]]
+        seed = 1729 + 10 * i
+        trial = {"tt": text}
+        # A double exclamation has an unambiguous corresponding boundary.
+        if t["ru"].count("!") == 2 and text.count("!") == 2 and text.endswith("!"):
+            try:
+                pause = first_pause(original[round(t["start"] * RATE) : round(t["end"] * RATE)])
+            except ValueError:
+                pass
+            else:
+                left, _, right = text.partition("!")
+                if left.strip() and right.strip(" !"):
+                    trial.update(pause_after=left + "!", pause_s=pause)
+                    t["source_pause_s"] = pause
+        try:
+            raw = synthesize(model, ref, trial, seed, "pause_after" in trial)
+        except ValueError:
+            raw = model.speak(text, ref, seed + 2)
+            t.pop("source_pause_s", None)
+            t["synthesis_retry"] = True
+        wave = trim_padding(raw)
+        fitted, speed = fit(wave, capacity(turns, i, duration))
+        audio.append(fitted)
+        t.update(
+            spoken_tt=text,
+            voice_model="Anadil Tatar TTS",
+            raw_speech_seconds=round(len(wave) / RATE, 3),
+            tempo=round(speed, 3),
+            timing_warning=speed > 1.35,
+        )
+        stage("speech", 77 + round(18 * (i + 1) / len(turns)))
+    return audio
+
+
 def synthesizer() -> SileroTTS:
     import torch
 
@@ -348,7 +427,33 @@ def render(
     refs = identify(original, turns, report["speaker_request"])
     report["voices"] = [{"speaker": k, "seconds": round(len(w) / RATE, 2)} for k, w in refs.items()]
     stage("translate", 65)
-    translate(turns)
+    mode = report["voice_mode"]
+    if mode in {"anadil", "seed"}:
+        report["translator"] = "Hy-MT3-7B"
+        translate_hy(turns, folder, stage)
+    else:
+        report["translator"] = "NLLB-600M"
+        translate(turns)
+    if mode == "anadil":
+        del refs
+        audio = direct_speech(original, turns, duration, report, stage)
+    else:
+        audio = converted_speech(original, turns, duration, report, stage, refs, mix)
+    stage("export", 96)
+    assemble(folder, path, info, turns, audio, bed)
+    report.update(status="completed", output_bytes=(folder / "dub.mp4").stat().st_size)
+    stage("done", 100)
+
+
+def converted_speech(
+    original: np.ndarray,
+    turns: list[dict],
+    duration: float,
+    report: dict,
+    stage: Callable,
+    refs: dict,
+    mix: np.ndarray,
+) -> list[np.ndarray]:
     if report.get("experimental_holds"):
         for turn in turns:
             if hint := suggest_hold(turn, mix):
@@ -361,6 +466,8 @@ def render(
             parts, turns, lambda n, total: stage("audition", 74 + round(8 * n / total))
         )
         report["voices"] = casting.details
+        if report["voice_mode"] == "seed":
+            casting.use_seed()
     stage("speech", 83)
     raw = speech(turns, refs, duration, casting)
     stage("transfer", 85)
@@ -372,11 +479,7 @@ def render(
         casting,
         lambda n, total: stage("transfer", 85 + round(10 * n / total)),
     )
-    del refs, raw, casting
-    stage("export", 96)
-    assemble(folder, path, info, turns, audio, bed)
-    report.update(status="completed", output_bytes=(folder / "dub.mp4").stat().st_size)
-    stage("done", 100)
+    return audio
 
 
 def run(
@@ -486,7 +589,9 @@ def main() -> None:
     parser.add_argument("--track", type=int)
     parser.add_argument("--background", type=int)
     parser.add_argument("--separator", choices=tuple(SEPARATORS), default="mdx-voc-ft")
-    parser.add_argument("--voice-mode", choices=("classic", "profile"), default="classic")
+    parser.add_argument(
+        "--voice-mode", choices=("classic", "profile", "anadil", "seed"), default="classic"
+    )
     parser.add_argument("--experimental-holds", action="store_true")
     parser.add_argument("--voice-consent", action="store_true", required=True)
     parser.add_argument("--private-research", action="store_true", required=True)

@@ -84,6 +84,19 @@ def test_local_upload_belongs_to_one_session_and_requires_permission(client):
     assert client.delete(url).status_code == 404
 
 
+def test_history_is_limited_to_completed_jobs_of_this_session(client):
+    key = client.post("/api/clips", content=b"test").json()["id"]
+    out = server.JOBS / key / "output"
+    out.mkdir()
+    assert client.get("/api/history").json() == []
+    (out / "dub.mp4").write_bytes(b"video")
+    (out / "progress.json").write_text('{"status":"completed","duration":12,"voice_mode":"anadil"}')
+    (row,) = client.get("/api/history").json()
+    assert row["id"] == key and row["voice_mode"] == "anadil"
+    client.cookies.clear()
+    assert client.get("/api/history").json() == []
+
+
 def test_external_origin_and_host_rejected(client):
     for header in [{"host": "example.invalid"}, {"origin": "https://example.invalid"}]:
         assert client.get("/api/config", headers=header).status_code == 403

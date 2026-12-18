@@ -12,7 +12,10 @@
 - `POST /api/clips/{id}/start` принимает JSON с полями track, background
   (номер отдельного потока без речи или null для автоматического разделения),
   speakers (0 для авто, 1–6 вручную), consent (true) и необязательное
-  `voice_mode` (`classic` по умолчанию или `profile`).
+  `voice_mode` (`classic` по умолчанию для API, `profile`, `anadil` или `seed`).
+  Интерфейс выбирает `anadil`, если доступны соответствующие модели.
+- `GET /api/history` возвращает готовые ролики текущего сеанса в пределах
+  48 часов, включая идентификатор, время, длительность и режим.
 - `GET /api/clips/{id}` возвращает этап, прогресс, реплики и результат.
   В отчёте schema 3: `voice_mode`, `experimental_holds`, в режиме `profile`
   этап `audition`, массив `voices` содержит `reference_turns` (с нуля),
