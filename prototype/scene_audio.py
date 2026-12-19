@@ -68,13 +68,18 @@ def split_calls(turns: list[dict], model, mixture: np.ndarray):
     return keep, events
 
 
-def detect_events(wave: np.ndarray, turns: list[dict]) -> list[tuple]:
+def scene_scores(wave):
     if not all((EVENTS / k).exists() for k in EVENT_FILES):
         return []
     for k, (size, digest) in EVENT_FILES.items():
         verify(EVENTS / k, size, digest)
     net = session(EVENTS / "yamnet.onnx")
     scores = net.run(["output_0"], {"waveform": wave.astype("f")})[0]
+    return scores
+
+
+def detect_events(wave: np.ndarray, turns: list[dict]) -> list[tuple]:
+    scores = scene_scores(wave)
     found = []
     # Pinned AudioSet IDs for laughter, crying, sighs, groans, gasps, cough and meow.
     classes = [*range(13, 24), 33, 34, 39, 42, 78]
@@ -86,6 +91,35 @@ def detect_events(wave: np.ndarray, turns: list[dict]) -> list[tuple]:
             continue
         found.append((start, end, "nonverbal"))
     return found
+
+
+def ambient_mix(bed, stereo, turns, scores, report):
+    """Crossfade to the full stereo mix outside speech instead of summing two beds."""
+    if not len(scores):
+        return
+    n = min(len(stereo), len(bed))
+    # A 10 ms control envelope avoids allocating multiple full-rate masks.
+    step = MIX_RATE // 100
+    grid = np.arange(0, n, step) / MIX_RATE
+    centers = 0.48 * (1 + np.arange(len(scores)))
+    speech = np.interp(grid, centers, np.max(scores[:, :4], axis=1))
+    laugh = np.interp(grid, centers, np.max(scores[:, 13:19], axis=1))
+    mask = (speech < 0.36) | ((laugh > 0.22) & (laugh > speech))
+    for t in turns:
+        mask[(grid >= t["start"] - 0.09) & (grid <= t["end"] + 0.13)] = False
+    envelope = np.zeros(len(grid), dtype="f")
+    for a, b in np.flatnonzero(np.diff(np.r_[False, mask, False])).reshape(-1, 2):
+        if b - a < 14:
+            continue
+        fade = min(6, (b - a) // 2)
+        envelope[a:b] = 1
+        envelope[a : a + fade] = np.linspace(0, 1, fade)
+        envelope[b - fade : b] = np.linspace(1, 0, fade)
+    for start in range(0, n, 5 * MIX_RATE):
+        end = min(start + 5 * MIX_RATE, n)
+        alpha = np.interp(np.arange(start, end) / MIX_RATE, grid, envelope).astype("f")[:, None]
+        bed[start:end] += alpha * (stereo[start:end] * report["background_gain"] - bed[start:end])
+    report["ambient_seconds"] = round(float(envelope.sum()) / 100, 2)
 
 
 def restore(events: list, turns: list[dict], original: np.ndarray, bed: np.ndarray, report: dict):

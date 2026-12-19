@@ -16,7 +16,7 @@ class Profile:
     limited: bool
 
 
-def profile(samples: dict[int, np.ndarray], encoder: SpeakerEncoder) -> Profile:
+def profile(samples: dict[int, np.ndarray], encoder: SpeakerEncoder, *, extended=False) -> Profile:
     """Rank one character's clips by consensus, not by length alone.
 
     All input indices must be from the same speaker. Keep whole utterances in a
@@ -51,11 +51,11 @@ def profile(samples: dict[int, np.ndarray], encoder: SpeakerEncoder) -> Profile:
         if j != anchor and sim[anchor, j] < 0.34:
             continue
         size = len(clips[ids[j]])
-        if keep and (size < 0.85 * RATE or size + length > 7 * RATE):
+        if keep and (size < 0.85 * RATE or size + length > (10 if extended else 7) * RATE):
             continue
         keep.append(int(j))
         length += size
-        if length >= 4.5 * RATE:
+        if length >= (8 if extended else 4.5) * RATE:
             break
     chosen = tuple(ids[j] for j in keep)
     ref = enrollment([clips[index] for index in chosen])

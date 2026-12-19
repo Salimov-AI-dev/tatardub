@@ -110,6 +110,7 @@ def emotional_samples(original, roles, turns):
 def best_take(engine, path, prompt, t, seed, room, reader):
     from tatardub_lab.text import normalize_tatar
     from dialogue import syllables
+    from pacing import relax
     from expressive import transfer
     from speech_review import playback_match
     from itertools import repeat
@@ -117,11 +118,12 @@ def best_take(engine, path, prompt, t, seed, room, reader):
 
     text = normalize_tatar(t["tt"])
     source = t.get("prosody")
+    count = syllables(text)
     if source:
         target = max(
             0.3, min(room / RATE, t["end"] - t["start"]) - sum(p[1] for p in source["pauses"])
         )
-        rate = float(np.clip(syllables(text) / target, 2.5, 6))
+        rate = float(np.clip(syllables(text) / target, 2.5, 4.8))
     best = None
     for attempt in range(3):
         torch.manual_seed(seed + attempt * 10000)
@@ -141,9 +143,11 @@ def best_take(engine, path, prompt, t, seed, room, reader):
         wave = trim_padding(resample(raw, engine.config.mimi_sr, RATE))
         if len(wave) > 4 * room:
             if source:
-                rate = 6.0
+                rate = 4.8
             continue
         fitted, speed = fit(wave, room)
+        if source and speed == 1:
+            fitted, speed = relax(fitted, room, count)
         meta = dict(
             spoken_tt=text,
             synthesis_device=engine.ctx.device,
@@ -164,13 +168,16 @@ def best_take(engine, path, prompt, t, seed, room, reader):
             heard = reader.read(fitted)
             match = playback_match(text, heard)
             meta.update(heard_tt=heard, speech_match=round(match, 3))
-        score = match - 0.45 * max(0, speed - 1.15)
+        density = count * RATE / max(1, len(fitted))
+        meta["syllables_per_second"] = round(density, 2)
+        meta["timing_warning"] = bool(speed > 1.15 or (count >= 5 and density > 6.2))
+        score = match - 1.15 * max(0, speed - 1.08) - 0.07 * max(0, density - 5.5)
         if best is None or score > best[0]:
             best = (score, meta, fitted)
-        if match >= 0.78 and speed <= 1.15:
+        if match >= 0.78 and speed <= 1.10:
             break
         if source:
-            rate = min(6, rate * 1.18) if speed > 1.15 else max(2.5, rate * 0.94)
+            rate = min(4.8, rate * 1.07) if speed > 1.15 else max(2.5, rate * 0.94)
     if best is None:
         raise ValueError("VoXtream3 не вернула пригодную для синхронизации речь.")
     t.update(best[1], attempts=attempt + 1)
@@ -180,14 +187,20 @@ def best_take(engine, path, prompt, t, seed, room, reader):
 def render_lines(engine, roles, turns, duration, report, stage, folder, original=None):
     from speech_review import TatarReader, ready
     from prosody import suggest_hold
+    from pacing import allocate
 
     report["tts_device"] = engine.ctx.device
     reader = TatarReader() if original is not None and ready("tt") else None
     if reader:
         report.setdefault("review_models", []).append("Whisper large-v3 TT")
     samples = emotional_samples(original, roles, turns)
+    # Prefer the stable role prompt to a short or unrepresentative emotional clip.
+    samples = {
+        k: x for k, x in samples.items() if len(x) >= max(3 * RATE, 0.75 * len(roles[k[0]].audio))
+    }
     prompts = {}
     audio = []
+    previous_end = 0.0
     with tempfile.TemporaryDirectory(dir=folder) as temp:
         for i, t in enumerate(turns):
             k = t["speaker"]
@@ -209,8 +222,10 @@ def render_lines(engine, roles, turns, duration, report, stage, folder, original
                 and (hint := suggest_hold(t, original))
             ):
                 t["hold"] = hint
+            allocate(turns, i, duration, previous_end)
             room = capacity(turns, i, duration) if "start" in t else round(duration * RATE)
             audio.append(best_take(engine, *prompts[key], t, 1729 + i, room, reader))
+            previous_end = max(previous_end, t.get("start", 0) + len(audio[-1]) / RATE)
             stage("speech", 77 + round(18 * (i + 1) / len(turns)))
     return audio
 

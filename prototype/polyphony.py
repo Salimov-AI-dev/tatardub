@@ -20,7 +20,7 @@ def infer(net, x):
 
 def activity(x: np.ndarray) -> np.ndarray:
     """Entire short clip in one attention window, preserving channel identity."""
-    if not 160 <= len(x) <= 91 * HZ:
+    if not 160 <= len(x) <= 121 * HZ:
         raise ValueError("Expected a short 16 kHz clip")
     mel = np.fromfile(checked(1), dtype="<f4").reshape(128, 257)
     window = np.pad(np.hanning(400), (56, 56)).astype("f")
@@ -354,7 +354,7 @@ def analyze(model, x, turns, report, stage):
     return out
 
 
-def enroll(original, turns, *, automatic=False):
+def enroll(original, turns, *, automatic=False, extended=False):
     encoder = role_encoder() if automatic else SpeakerEncoder()
     if automatic:
         from role_match import ERes2NetV2, match_roles
@@ -384,7 +384,11 @@ def enroll(original, turns, *, automatic=False):
         for source, samples in (("solo", anchors or solo), ("stem", stems), ("mixed", fallback)):
             if samples:
                 try:
-                    roles[k] = profile(samples, encoder)
+                    roles[k] = (
+                        profile(samples, encoder, extended=True)
+                        if extended and source == "solo"
+                        else profile(samples, encoder)
+                    )
                 except ValueError:
                     continue
                 for index in roles[k].indices:

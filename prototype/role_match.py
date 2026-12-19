@@ -33,10 +33,29 @@ def reconcile(turns: list[dict], vectors: np.ndarray, strong: list[int]) -> None
     clusters = {}
     for i, k in zip(strong, fcluster(tree, t=0.36, criterion="distance"), strict=True):
         clusters.setdefault(int(k), []).append(i)
+    # Reconnect two short singleton anchors only when each is the other's
+    # best acoustic match and neither has a competing long-term identity.
+    by_index = {i: key for key, group in clusters.items() for i in group}
+    sim = vectors @ vectors.T
+    for i, j in zip(strong, strong[1:]):
+        left, right = by_index[i], by_index[j]
+        if (
+            j != i + 1
+            or slots[i] != slots[j]
+            or clusters.get(left) != [i]
+            or clusters.get(right) != [j]
+            or not 0 <= turns[j]["start"] - turns[i]["end"] <= 0.20
+            or turns[j]["end"] - turns[i]["start"] > 5.5
+            or sim[i, j] < 0.56
+            or any(t.get("separated") or "_solo" not in t for t in (turns[i], turns[j]))
+        ):
+            continue
+        competing = max((max(sim[i, k], sim[j, k]) for k in strong if k not in (i, j)), default=0.0)
+        if sim[i, j] >= competing + 0.10:
+            clusters[left].extend(clusters.pop(right))
     lengths = [t["end"] - t["start"] for t in turns]
     groups = sorted(clusters.values(), key=lambda g: -sum(lengths[i] for i in g))[:8]
     labels = {i: k for k, g in enumerate(groups) for i in g}
-    sim = vectors @ vectors.T
     scores = np.stack([sim[:, g].mean(1) for g in groups], axis=1)
     prior = np.stack([np.isin(slots, slots[g]) for g in groups], axis=1)
     rank = scores + 0.035 * prior

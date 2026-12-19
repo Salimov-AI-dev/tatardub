@@ -171,7 +171,7 @@ async def upload(request: Request, sample: bool = False):
             shutil.rmtree(folder, ignore_errors=True)
             if isinstance(e, (ValueError, OSError, subprocess.SubprocessError, KeyError)):
                 raise HTTPException(
-                    422, "Проверьте видео. Нужен файл до 90 с с аудиодорожкой, максимум 4K."
+                    422, "Проверьте видео. Нужен файл до 2 минут с аудиодорожкой, максимум 4K."
                 ) from e
             raise
 
@@ -216,7 +216,7 @@ async def execute(folder: Path, opts: Options):
             )
             await asyncio.wait_for(
                 proc.wait(),
-                timeout=7200 if opts.voice_mode in {"anadil", "seed", "voxtream"} else 1800,
+                timeout=10800 if opts.voice_mode in {"anadil", "seed", "voxtream"} else 1800,
             )
     finally:
         if proc is not None and proc.returncode is None:

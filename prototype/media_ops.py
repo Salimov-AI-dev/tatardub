@@ -15,7 +15,7 @@ from separation import MIX_RATE
 from voices import RATE, resample
 
 MAX_BYTES = 400 * 1024**2
-MAX_DURATION = 90
+MAX_DURATION = 120
 FORMATS = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,avi"
 INPUT = ["-protocol_whitelist", "file,pipe", "-format_whitelist", FORMATS]
 
@@ -190,7 +190,9 @@ def capacity(turns: list[dict], i: int, duration: float) -> int:
             continue
         deadline = round(following["start"] * RATE) - round(0.04 * RATE)
         break
-    return min(deadline, round((turn["end"] + 0.65) * RATE)) - round(turn["start"] * RATE)
+    return min(deadline, round((turn["end"] + turn.get("tail_allowance", 0.65)) * RATE)) - round(
+        turn["start"] * RATE
+    )
 
 
 def match_levels(speech: np.ndarray, bed: np.ndarray) -> tuple[np.ndarray, float]:

@@ -292,6 +292,10 @@ def translate(turns: list[dict]) -> None:
 def translate_hy(turns: list[dict], folder: Path, stage: Callable, report: dict) -> None:
     from dub_gpu import load_translator
 
+    if report.get("voice_mode") == "voxtream":
+        from dialogue import compact_sources
+
+        compact_sources(folder, turns, report["duration"], report)
     translator = load_translator(folder, report)
     try:
         if report.get("voice_mode") == "voxtream":
@@ -541,12 +545,20 @@ def render(
     if turns and report["voice_mode"] == "voxtream":
         from speech_review import analyze_lines
 
-        analyze_lines(original, turns, report, stage)
+        from scene_audio import scene_scores
+
+        scores = scene_scores(resample(mix, RATE, 16000))
+        analyze_lines(original, turns, report, stage, scores)
     roles = None
     if turns and "speaker" in turns[0]:
         from polyphony import enroll
 
-        roles = enroll(original, turns, automatic=not report["speaker_request"])
+        roles = enroll(
+            original,
+            turns,
+            automatic=not report["speaker_request"],
+            extended=report["voice_mode"] == "voxtream",
+        )
         if any("activity_slot" in t for t in turns):
             report["diarization"] = "ERes2NetV2 · границы Nemotron-3"
     report["turns"] = turns
@@ -555,6 +567,15 @@ def render(
     restore(report.pop("detected_events", []), turns, original, bed, report)
     if not turns:
         raise ValueError("В отрывке не найдено слов для перевода.")
+    if report["voice_mode"] == "voxtream" and report.get("background_mode") in {
+        "mdx-voc-ft",
+        "tiger-dnr",
+    }:
+        from scene_audio import ambient_mix
+
+        ambient_mix(
+            bed, decode(path, report["track"], duration, 2, rate=MIX_RATE), turns, scores, report
+        )
     stage("speakers", 63)
     refs = (
         {k: p.audio for k, p in roles.items()}

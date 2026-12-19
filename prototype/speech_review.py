@@ -104,7 +104,24 @@ def redundant_prefix(prev, cur, other):
     return normalized(cur["ru"]) == expected and normalized(other) == expected
 
 
-def analyze_lines(original, turns, report, stage):
+def unsupported_word(t, primary, second, scores):
+    if (
+        primary
+        or second
+        or not len(scores)
+        or t.get("separated")
+        or "_solo" in t
+        or t["end"] - t["start"] > 0.85
+        or len(t["ru"].split()) != 1
+        or t["ru"].endswith(("!", "?"))
+    ):
+        return False
+    center = (t["start"] + t["end"]) / 2
+    index = max(0, min(len(scores) - 1, round(center / 0.48) - 1))
+    return bool(max(scores[index][:4]) < 0.35)
+
+
+def analyze_lines(original, turns, report, stage, scores=()):
     from expressive import contour, emotion_model
     import torch
 
@@ -123,22 +140,30 @@ def analyze_lines(original, turns, report, stage):
         ids = [
             i
             for i, t in enumerate(turns)
-            if primary[i] and normalized(t["ru"]) != normalized(primary[i])
+            if (primary[i] and normalized(t["ru"]) != normalized(primary[i]))
+            or (not primary[i] and t["end"] - t["start"] <= 0.85)
         ]
         extra = recognize_batch("parakeet", [clips[i] for i in ids]) if ids else []
         report["review_models"].append("Qwen3-ASR 1.7B")
         if ids:
             report["review_models"].append("Parakeet TDT v3")
         redundant = []
+        unsupported = []
         for i, other in zip(ids, extra, strict=True):
             t = turns[i]
+            if unsupported_word(t, primary[i], other, scores):
+                unsupported.append(i)
+                continue
             text = choose_ru(t["ru"], primary[i], other)
             if text != t["ru"]:
                 t["initial_ru"] = t["ru"]
                 t["ru"] = text
                 if i > 0 and redundant_prefix(turns[i - 1], t, other):
                     redundant.append(i - 1)
-        for i in reversed(redundant):
+        report["unsupported_words"] = [
+            dict(start=turns[i]["start"], end=turns[i]["end"]) for i in unsupported
+        ]
+        for i in sorted(set(redundant + unsupported), reverse=True):
             turns.pop(i)
             clips.pop(i)
         report["reconciled_prefixes"] = len(redundant)

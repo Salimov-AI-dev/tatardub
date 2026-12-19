@@ -1,5 +1,12 @@
 # Changelog
 
+## Conversational pacing — 2026-12-19
+
+- Accept two-minute clips in Studio and the activity model.
+- Adapt dense dialogue before synthesis, reuse adjacent pauses and penalize excessive speed.
+- Extend clean speaker references, reconnect short adjacent singleton profiles with mutual acoustic evidence and reduce pitch processing.
+- Suppress uncorroborated short words in inactive gaps and restore original stereo ambience outside dialogue.
+
 ## Expressive Studio — 2026-12-19
 
 - Reconcile duplicated prefixes at inactive speaker boundaries and penalize dropped words during playback review.

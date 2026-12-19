@@ -422,7 +422,7 @@ function App() {
                   <strong>
                     {busy ? "Проверяем видео…" : "Перетащите видео сюда"}
                   </strong>
-                  <span>MP4, MKV, MOV, WebM или AVI · до 90 с и 400 МБ</span>
+                  <span>MP4, MKV, MOV, WebM или AVI · до 2 минут и 400 МБ</span>
                   <span className="browse">Выбрать файл</span>
                 </button>
                 <input
@@ -646,7 +646,7 @@ function App() {
                 </label>
                 <small>
                   {mode === "voxtream" && pending.length > 0 && <strong>До завершения загрузки часть проверок недоступна. </strong>}
-                  {mode === "voxtream" ? "Hy-MT3 учитывает соседние реплики. VoXtream3 использует голоса персонажей, ритм и интонацию оригинала. Для каждого голоса желательно от трёх секунд чистой речи."
+                  {mode === "voxtream" ? "Hy-MT3 учитывает соседние реплики. VoXtream3 использует голоса персонажей, ритм и интонацию оригинала. Для каждого героя желательно 6–10 секунд речи без других голосов."
                     : mode === "anadil" ? "Hy-MT3 переводит реплики. Anadil озвучивает их по образцу голоса каждого персонажа."
                     : mode === "seed" ? "Hy-MT3 переводит реплики. Seed-VC переносит тембр персонажа на речь Silero."
                     : mode === "profile" ? "NLLB и OpenVoice с автоматическим подбором голоса Silero для каждой роли."
@@ -766,7 +766,7 @@ function App() {
                       {Math.round(t.hold.applied * 1000)} мс
                     </small>
                   )}
-                  {t.timing_warning && <em>Сильное ускорение</em>}
+                  {t.timing_warning && <em>Быстрая речь</em>}
                 </span>
                 <Play size={15} />
               </button>

@@ -48,7 +48,7 @@ def transfer(wave, t, room):
         "fear": 0.65,
     }.get(emotion, 0.5)
     result = wave.copy()
-    if np.min(f) > 0 and len(wave) > 0.18 * RATE:
+    if np.min(f) > 0 and len(wave) > 0.38 * RATE and (t.get("hold") or np.std(np.log2(f)) > 0.045):
         try:
             sound = pm.Sound(wave, sampling_frequency=RATE)
             manipulation = call(sound, "To Manipulation", 0.01, 75, 600)
@@ -59,7 +59,7 @@ def transfer(wave, t, room):
                 shape = np.interp(ts / sound.duration, grid, np.log2(f / np.median(f)))
                 base = np.median(values)
                 target = base * 2 ** np.clip(shape, -0.38, 0.38)
-                adjusted = values * np.clip((target / values) ** strength, 0.81, 1.23)
+                adjusted = values * np.clip((target / values) ** (strength * 0.75), 0.89, 1.13)
                 call(tier, "Remove points between", 0, sound.duration)
                 for sec, val in zip(ts, adjusted, strict=True):
                     call(tier, "Add point", float(sec), float(val))
