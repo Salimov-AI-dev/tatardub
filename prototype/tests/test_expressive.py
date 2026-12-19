@@ -107,3 +107,19 @@ def test_emotional_samples_are_role_bound():
 def test_question_about_a_person():
     assert loses_subject("А кто там?", "Анда нәрсә?")
     assert not loses_subject("А кто там?", "Анда кем?")
+
+
+def test_progress_counts_only_persisted_blocks(monkeypatch, tmp_path):
+    import fetch_express as fetch
+
+    size = fetch.BLOCK + 7
+    path = tmp_path / "model"
+    monkeypatch.setattr(fetch, "MODELS", {"local": [{"size": size}]})
+    monkeypatch.setattr(fetch, "local_path", lambda a: path)
+    part, log = fetch.partials(path)
+    part.write_bytes(bytes(size))
+    log.write_text(f"{fetch.BLOCK}\n{fetch.BLOCK}\n")
+    row = fetch.progress()["models"][0]
+    assert row["done"] == 7 and not row["ready"]
+    part.replace(path)
+    assert fetch.progress()["models"][0]["ready"]

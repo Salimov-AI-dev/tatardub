@@ -120,6 +120,13 @@ def voice_modes() -> list[str]:
     return modes
 
 
+@app.get("/api/model-progress")
+def model_progress():
+    from fetch_express import progress
+
+    return JSONResponse(progress(), headers={"Cache-Control": "no-store"})
+
+
 @app.get("/api/config")
 def config():
     from fetch_express import MODELS, ready

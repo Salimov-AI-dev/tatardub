@@ -23,6 +23,24 @@ import {
 } from "lucide-react";
 import "./style.css";
 
+type ModelProgress = {age: number | null; models: {key:string;done:number;total:number;ready:boolean}[]};
+const modelNames: Record<string,string> = {tt:"Whisper · татарская речь",emotion:"Wav2Vec2 · эмоции",qwen:"Qwen3-ASR · русская речь",parakeet:"Parakeet · сверка слов"};
+const gb = (n:number) => (n/1e9).toLocaleString("ru-RU",{minimumFractionDigits:2,maximumFractionDigits:2});
+function ModelPanel({data}:{data:ModelProgress}) {
+  const done=data.models.reduce((s,m)=>s+m.done,0);
+  const total=data.models.reduce((s,m)=>s+m.total,0);
+  const ready=data.models.every(m=>m.ready);
+  return <section className="modelPanel" aria-label="Загрузка моделей">
+    <div><b>{ready?"Модели установлены":"Загрузка моделей"}</b><b>{gb(done)} из {gb(total)} ГБ · {(100*done/total).toFixed(1).replace(".",",")}%</b></div>
+    <progress max={total} value={done} aria-label="Скачано всего" />
+    <div className="modelRows">{data.models.map(m=><div key={m.key}>
+      <small>{modelNames[m.key]}</small>
+      <progress max={m.total} value={m.done} aria-label={modelNames[m.key]}/>
+      <small>{m.ready?"Готово":m.done===m.total?"Проверка файлов":gb(m.done)+" / "+gb(m.total)+" ГБ"}</small>
+    </div>)}</div>
+    {!ready && <small>{data.age===null?"Ожидание загрузки":("Последний блок записан "+data.age+" с назад")}. Обновление каждые 5 с. Закрытие страницы не прервёт загрузку.</small>}
+  </section>;
+}
 type Track = {
   index: number;
   language: string | null;
@@ -154,6 +172,7 @@ function App() {
     [bed, setBed] = useState(-1),
     [voices, setVoices] = useState(0);
   const [mode, setMode] = useState<VoiceMode>("classic");
+  const [modelData,setModelData]=useState<ModelProgress | null>(null);
   const [pending, setPending] = useState<string[]>([]);
   const [modes, setModes] = useState<VoiceMode[]>(["classic"]);
   const [history, setHistory] = useState<{
@@ -207,10 +226,15 @@ function App() {
   }, []);
   useEffect(() => {
     if (!pending.length) return;
-    const timer = setInterval(() => {
-      api("config").then(data => setPending(data.pending_models ?? [])).catch(() => {});
-    }, 30000);
-    return () => clearInterval(timer);
+    let active=true;
+    const update=()=>api("model-progress").then((data:ModelProgress)=>{
+      if(!active)return;
+      setModelData(data);
+      setPending(data.models.filter(m=>!m.ready).map(m=>m.key));
+    }).catch(()=>{if(active)setModelData(null);});
+    void update();
+    const timer=setInterval(update,5000);
+    return () => {active=false;clearInterval(timer);};
   }, [pending.length]);
   useEffect(() => {
     if (!online || clip) return;
@@ -347,6 +371,7 @@ function App() {
             <span lang="tt">Татарча</span>
           </div>
         </div>
+        {modelData && <ModelPanel data={modelData}/> }
         {(error || job?.message) && (
           <div className="error" role="alert">
             <CircleAlert size={20} />
@@ -620,7 +645,7 @@ function App() {
                   </select>
                 </label>
                 <small>
-                  {mode === "voxtream" && pending.length > 0 && <strong>Пока недоступны дополнительные модели ({pending.join(", ")}). Пока доступны базовый синтез и перенос интонации. Статус обновляется автоматически. </strong>}
+                  {mode === "voxtream" && pending.length > 0 && <strong>До завершения загрузки часть проверок недоступна. </strong>}
                   {mode === "voxtream" ? "Hy-MT3 учитывает соседние реплики. VoXtream3 использует голоса персонажей, ритм и интонацию оригинала. Для каждого голоса желательно от трёх секунд чистой речи."
                     : mode === "anadil" ? "Hy-MT3 переводит реплики. Anadil озвучивает их по образцу голоса каждого персонажа."
                     : mode === "seed" ? "Hy-MT3 переводит реплики. Seed-VC переносит тембр персонажа на речь Silero."
