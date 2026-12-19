@@ -1,6 +1,7 @@
 """Local Tatar synthesis with the pinned VoXtream3 runtime."""
 
 import gc
+from phonetics_tt import tatar_pronunciation
 import json
 import os
 import sys
@@ -70,7 +71,12 @@ def load_engine(gpu: bool):
             generator.DTYPE_MAP["cuda"] = torch.float32
         generator.load_speaker_encoder = local_speaker
         setup.hf_hub_download = local_codec
-        return generator.SpeechGenerator(config)
+        return generator.SpeechGenerator(
+            config,
+            spk_rate_config=json.loads(
+                resource_path("configs/speaking_rate.json").read_text("utf8")
+            ),
+        )
     finally:
         generator.DTYPE_MAP["cuda"] = old_dtype
         generator.load_speaker_encoder = old_speaker
@@ -78,54 +84,139 @@ def load_engine(gpu: bool):
         torch.cuda.is_available = available
 
 
-def render_lines(engine, roles, turns, duration, report, stage, folder):
+def emotional_samples(original, roles, turns):
+    samples = {}
+    if original is None:
+        return samples
+    for i, t in enumerate(turns):
+        k = t["speaker"]
+        emotion = t.get("emotion", "neutral")
+        if (
+            emotion == "neutral"
+            or t.get("emotion_confidence", 0) < 0.58
+            or t.get("reference_source") != "solo"
+            or i not in roles[k].indices
+        ):
+            continue
+        a, b = t.get("clean_interval", (t["start"], t["end"]))
+        sample = original[round(a * RATE) : round(b * RATE)]
+        if RATE * 1.5 <= len(sample) <= RATE * 7 and len(sample) > len(
+            samples.get((k, emotion), [])
+        ):
+            samples[k, emotion] = sample
+    return samples
+
+
+def best_take(engine, path, prompt, t, seed, room, reader):
     from tatardub_lab.text import normalize_tatar
+    from dialogue import syllables
+    from expressive import transfer
+    from speech_review import similarity
+    from itertools import repeat
     import torch
 
-    device = engine.ctx.device
-    report["tts_device"] = device
+    text = normalize_tatar(t["tt"])
+    source = t.get("prosody")
+    if source:
+        target = max(
+            0.3, min(room / RATE, t["end"] - t["start"]) - sum(p[1] for p in source["pauses"])
+        )
+        rate = float(np.clip(syllables(text) / target, 2.5, 6))
+    best = None
+    for attempt in range(3):
+        torch.manual_seed(seed + attempt * 10000)
+        np.random.seed(seed + attempt * 10000)
+        options = {"speaking_rate": repeat(rate)} if source else {}
+        frames = [
+            frame
+            for frame, _ in engine.generate_stream(
+                prompt_audio_path=path, prompt_encoding=prompt, text=text, language="tt", **options
+            )
+        ]
+        if not frames:
+            continue
+        raw = np.concatenate(frames).astype("f")
+        if not np.isfinite(raw).all() or np.max(abs(raw)) < 1e-5:
+            continue
+        wave = trim_padding(resample(raw, engine.config.mimi_sr, RATE))
+        if len(wave) > 4 * room:
+            if source:
+                rate = 6.0
+            continue
+        fitted, speed = fit(wave, room)
+        meta = dict(
+            spoken_tt=text,
+            synthesis_device=engine.ctx.device,
+            voice_model="VoXtream3",
+            raw_speech_seconds=round(len(wave) / RATE, 3),
+            tempo=round(speed, 3),
+            timing_warning=speed > 1.15,
+        )
+        if source:
+            meta.update(prosody=source, speaking_rate=round(rate, 2))
+            if "emotion" in t:
+                meta["emotion"] = t["emotion"]
+            if "hold" in t:
+                meta["hold"] = t["hold"].copy()
+            fitted = transfer(fitted, meta, room)
+        match = 1.0
+        if reader:
+            heard = reader.read(fitted)
+            match = similarity(text, heard)
+            meta.update(heard_tt=heard, speech_match=round(match, 3))
+        score = match - 0.45 * max(0, speed - 1.15)
+        if best is None or score > best[0]:
+            best = (score, meta, fitted)
+        if match >= 0.78 and speed <= 1.15:
+            break
+        if source:
+            rate = min(6, rate * 1.18) if speed > 1.15 else max(2.5, rate * 0.94)
+    if best is None:
+        raise ValueError("VoXtream3 не вернула пригодную для синхронизации речь.")
+    t.update(best[1], attempts=attempt + 1)
+    return best[2]
+
+
+def render_lines(engine, roles, turns, duration, report, stage, folder, original=None):
+    from speech_review import TatarReader, ready
+    from prosody import suggest_hold
+
+    report["tts_device"] = engine.ctx.device
+    reader = TatarReader() if original is not None and ready("tt") else None
+    if reader:
+        report.setdefault("review_models", []).append("Whisper large-v3 TT")
+    samples = emotional_samples(original, roles, turns)
     prompts = {}
     audio = []
     with tempfile.TemporaryDirectory(dir=folder) as temp:
         for i, t in enumerate(turns):
             k = t["speaker"]
-            path = Path(temp) / f"role-{k}.wav"
-            if k not in prompts:
-                sample = roles[k].audio
+            key = (k, t.get("emotion", "neutral"))
+            if key not in samples:
+                key = (k, "neutral")
+            if key not in prompts:
+                sample = samples.get(key, roles[k].audio)
                 if len(sample) < RATE:
                     sample = np.tile(sample, int(np.ceil(RATE / len(sample))))
+                suffix = "" if key[1] == "neutral" else f"-{len(prompts)}"
+                path = Path(temp) / f"role-{k}{suffix}.wav"
                 sf.write(path, sample, RATE)
-                prompts[k] = engine.encode_prompt(path)
-            text = normalize_tatar(t["tt"])
-            torch.manual_seed(1729 + i)
-            np.random.seed(1729 + i)
-            frames = [
-                frame
-                for frame, _ in engine.generate_stream(
-                    prompt_audio_path=path, prompt_encoding=prompts[k], text=text, language="tt"
-                )
-            ]
-            if not frames:
-                raise ValueError("VoXtream3 не вернула звук.")
-            raw = np.concatenate(frames).astype("f")
-            if not np.isfinite(raw).all() or np.max(abs(raw)) < 1e-5:
-                raise ValueError("VoXtream3 вернула некорректный звук.")
-            wave = trim_padding(resample(raw, engine.config.mimi_sr, RATE))
-            fitted, speed = fit(wave, capacity(turns, i, duration))
-            audio.append(fitted)
-            t.update(
-                spoken_tt=text,
-                synthesis_device=device,
-                voice_model="VoXtream3",
-                raw_speech_seconds=round(len(wave) / RATE, 3),
-                tempo=round(speed, 3),
-                timing_warning=speed > 1.35,
-            )
+                prompts[key] = (path, engine.encode_prompt(path))
+            t["prompt_emotion"] = key[1]
+            if (
+                original is not None
+                and not t.get("separated")
+                and (hint := suggest_hold(t, original))
+            ):
+                t["hold"] = hint
+            room = capacity(turns, i, duration) if "start" in t else round(duration * RATE)
+            audio.append(best_take(engine, *prompts[key], t, 1729 + i, room, reader))
             stage("speech", 77 + round(18 * (i + 1) / len(turns)))
     return audio
 
 
-def synthesize(original, turns, duration, report, stage, roles, folder):
+@tatar_pronunciation()
+def _configured_synthesis(original, turns, duration, report, stage, roles, folder):
     from dub_gpu import memory_mib
     from polyphony import enroll
 
@@ -142,7 +233,6 @@ def synthesize(original, turns, duration, report, stage, roles, folder):
         for k, p in roles.items()
     ]
     stage("speech", 77)
-    configure()
     check()
     import torch
 
@@ -150,9 +240,16 @@ def synthesize(original, turns, duration, report, stage, roles, folder):
     torch.set_num_threads(4)
     if gpu:
         try:
-            return render_lines(load_engine(True), roles, turns, duration, report, stage, folder)
+            return render_lines(
+                load_engine(True), roles, turns, duration, report, stage, folder, original
+            )
         except RuntimeError as exc:
             report["tts_fallback"] = type(exc).__name__
         gc.collect()
         torch.cuda.empty_cache()
-    return render_lines(load_engine(False), roles, turns, duration, report, stage, folder)
+    return render_lines(load_engine(False), roles, turns, duration, report, stage, folder, original)
+
+
+def synthesize(original, turns, duration, report, stage, roles, folder):
+    configure()
+    return _configured_synthesis(original, turns, duration, report, stage, roles, folder)

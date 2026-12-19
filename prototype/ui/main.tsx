@@ -36,7 +36,12 @@ type Meta = {
   size: number;
   tracks: Track[];
 };
+const feelings: Record<string,string> = {anger:"Злость", sadness:"Грусть", happiness:"Радость", enthusiasm:"Воодушевление", fear:"Страх", disgust:"Отвращение", neutral:"Спокойно"};
 type Line = {
+  emotion?: string;
+  attempts?: number;
+  speech_match?: number;
+  heard_tt?: string;
   separated?: boolean;
   reference_source?: "solo" | "mixed" | "stem";
   speaker?: number;
@@ -48,7 +53,7 @@ type Line = {
 };
 type VoiceMode = "voxtream" | "classic" | "profile" | "anadil" | "seed";
 const modeNames: Record<VoiceMode, string> = {
-  voxtream: "VoXtream3 · прямой синтез",
+  voxtream: "VoXtream3 · с интонацией",
   anadil: "Anadil · прямой синтез",
   seed: "Seed-VC · перенос тембра",
   profile: "OpenVoice · с подбором",
@@ -81,6 +86,8 @@ const stages: Record<string, string> = {
   diarize: "Определяем, кто и когда говорит",
   overlap: "Разделяем одновременную речь",
   recognize: "Распознаём русскую речь",
+  second_asr: "Сверяем распознанные слова",
+  emotion: "Анализируем интонацию и паузы",
   speakers: "Различаем голоса",
   references: "Выбираем образцы голосов персонажей",
   translate: "Переводим на татарский",
@@ -147,6 +154,7 @@ function App() {
     [bed, setBed] = useState(-1),
     [voices, setVoices] = useState(0);
   const [mode, setMode] = useState<VoiceMode>("classic");
+  const [pending, setPending] = useState<string[]>([]);
   const [modes, setModes] = useState<VoiceMode[]>(["classic"]);
   const [history, setHistory] = useState<{
     id: string; created: number; duration: number; voice_mode: VoiceMode;
@@ -174,6 +182,7 @@ function App() {
       .then(async (data) => {
         setOnline(true);
         setSample(data.sample);
+        setPending(data.pending_models ?? []);
         const available = (Object.keys(modeNames) as VoiceMode[]).filter(
           (m) => data.voice_modes?.includes(m),
         );
@@ -196,6 +205,13 @@ function App() {
         setError("Локальный обработчик недоступен. Перезапустите TatarDub."),
       );
   }, []);
+  useEffect(() => {
+    if (!pending.length) return;
+    const timer = setInterval(() => {
+      api("config").then(data => setPending(data.pending_models ?? [])).catch(() => {});
+    }, 30000);
+    return () => clearInterval(timer);
+  }, [pending.length]);
   useEffect(() => {
     if (!online || clip) return;
     let active = true;
@@ -604,7 +620,8 @@ function App() {
                   </select>
                 </label>
                 <small>
-                  {mode === "voxtream" ? "Hy-MT3 переводит реплики. VoXtream3 озвучивает их по образцам персонажей. Для каждого голоса желательно от трёх секунд чистой речи."
+                  {mode === "voxtream" && pending.length > 0 && <strong>Пока недоступны дополнительные модели ({pending.join(", ")}). Пока доступны базовый синтез и перенос интонации. Статус обновляется автоматически. </strong>}
+                  {mode === "voxtream" ? "Hy-MT3 учитывает соседние реплики. VoXtream3 использует голоса персонажей, ритм и интонацию оригинала. Для каждого голоса желательно от трёх секунд чистой речи."
                     : mode === "anadil" ? "Hy-MT3 переводит реплики. Anadil озвучивает их по образцу голоса каждого персонажа."
                     : mode === "seed" ? "Hy-MT3 переводит реплики. Seed-VC переносит тембр персонажа на речь Silero."
                     : mode === "profile" ? "NLLB и OpenVoice с автоматическим подбором голоса Silero для каждой роли."
@@ -715,6 +732,9 @@ function App() {
                 <span>
                   <small>{t.separated && "Одновременно · "}{t.ru}</small>
                   <b lang="tt">{t.tt}</b>
+                  {t.emotion && <small>{feelings[t.emotion]} · оценка по оригиналу</small>}
+                  {(t.attempts ?? 0) > 1 && <small>Попыток синтеза · {t.attempts}</small>}
+                  {t.speech_match !== undefined && t.speech_match < 0.78 && <em>Повторное распознавание расходится с текстом · {t.heard_tt || "слова не распознаны"}</em>}
                   {t.hold?.applied && (
                     <small>
                       Гласная «{t.hold.vowel}» удлинена на{" "}

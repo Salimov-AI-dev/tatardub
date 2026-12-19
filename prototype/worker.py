@@ -294,6 +294,10 @@ def translate_hy(turns: list[dict], folder: Path, stage: Callable, report: dict)
 
     translator = load_translator(folder, report)
     try:
+        if report.get("voice_mode") == "voxtream":
+            from dialogue import translate_scene
+
+            return translate_scene(translator, turns, report["duration"], stage)
         for i, t in enumerate(turns, 1):
             row = translator.translate_turn(t["ru"])
             t.update(raw_tt=row["raw"], tt=row["text"], warnings=row["warnings"], edits=[])
@@ -534,6 +538,10 @@ def render(
     turns = recognize(
         resample(original, RATE, 16000), duration, resample(mix, RATE, 16000), report, stage
     )
+    if turns and report["voice_mode"] == "voxtream":
+        from speech_review import analyze_lines
+
+        analyze_lines(original, turns, report, stage)
     roles = None
     if turns and "speaker" in turns[0]:
         from polyphony import enroll
@@ -547,7 +555,7 @@ def render(
     restore(report.pop("detected_events", []), turns, original, bed, report)
     if not turns:
         raise ValueError("В отрывке не найдено слов для перевода.")
-    stage("speakers", 60)
+    stage("speakers", 63)
     refs = (
         {k: p.audio for k, p in roles.items()}
         if roles

@@ -1,5 +1,11 @@
 # Changelog
 
+## Expressive Studio — 2026-12-19
+
+- Add local Russian ASR consensus, speech emotion analysis and contextual translation.
+- Transfer source pitch and pauses, adjust Tatar stress and control VoXtream3 timing.
+- Review generated Tatar speech with Whisper, retry up to twice and report mismatches.
+
 ## VoXtream3 — 2026-12-19
 
 - Integrated local Tatar synthesis and per-role prompt reuse into Studio.

@@ -122,7 +122,10 @@ def voice_modes() -> list[str]:
 
 @app.get("/api/config")
 def config():
+    from fetch_express import MODELS, ready
+
     return {
+        "pending_models": [name for name in MODELS if not ready(name)],
         "sample": SAMPLE.is_file(),
         "busy": LOCK.locked(),
         "voice_modes": voice_modes(),

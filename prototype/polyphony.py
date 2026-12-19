@@ -376,6 +376,7 @@ def enroll(original, turns, *, automatic=False):
             else:
                 if "_solo" in t:
                     a, b = t.pop("_solo")
+                    t["clean_interval"] = (float(a), float(b))
                     solo[i] = original[round(a * RATE) : round(b * RATE)]
                 a, b = t["start"], t["end"]
                 fallback[i] = original[round(max(0, a - 0.1) * RATE) : round((b + 0.1) * RATE)]

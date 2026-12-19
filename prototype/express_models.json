@@ -1,0 +1,171 @@
+{
+  "tt": [
+    {
+      "repo": "ifs/whisper-large-v3-tt-cv27-run2",
+      "rev": "691605495a6784a13980da95241a99e259129d40",
+      "file": "config.json",
+      "size": 1256,
+      "digest": "584ce34c752c1886ff1bd98e9889ddb7d37dbffa"
+    },
+    {
+      "repo": "ifs/whisper-large-v3-tt-cv27-run2",
+      "rev": "691605495a6784a13980da95241a99e259129d40",
+      "file": "generation_config.json",
+      "size": 4613,
+      "digest": "3d3e33932e72ea45240cdba76ece19c371552482"
+    },
+    {
+      "repo": "ifs/whisper-large-v3-tt-cv27-run2",
+      "rev": "691605495a6784a13980da95241a99e259129d40",
+      "file": "model.safetensors",
+      "size": 6174112552,
+      "digest": "2d99a96e053a9c6f9bee9626a47c430382fd902c54af99603a22d9b60cc2c91e"
+    },
+    {
+      "repo": "ifs/whisper-large-v3-tt-cv27-run2",
+      "rev": "691605495a6784a13980da95241a99e259129d40",
+      "file": "processor_config.json",
+      "size": 410,
+      "digest": "22755f693c72f1a96070a4fa82465ca007d5ab91"
+    },
+    {
+      "repo": "ifs/whisper-large-v3-tt-cv27-run2",
+      "rev": "691605495a6784a13980da95241a99e259129d40",
+      "file": "tokenizer.json",
+      "size": 3931381,
+      "digest": "ab602fac6c5699e06edf5f27242b969023086404"
+    },
+    {
+      "repo": "ifs/whisper-large-v3-tt-cv27-run2",
+      "rev": "691605495a6784a13980da95241a99e259129d40",
+      "file": "tokenizer_config.json",
+      "size": 2109,
+      "digest": "a69908058d07851276ebfdfaa5096df9660ca923"
+    }
+  ],
+  "qwen": [
+    {
+      "repo": "ilmina/qwen3-asr-1.7b-sherpa-onnx",
+      "rev": "66fb5ea2d4d1682ff8a663bf7e788913604996a0",
+      "file": "conv_frontend.onnx",
+      "size": 48080441,
+      "digest": "fa894a4ba53da6a4238f2a6ca0b09362e505d39cecbd646051b033e2e8d7e2fb"
+    },
+    {
+      "repo": "ilmina/qwen3-asr-1.7b-sherpa-onnx",
+      "rev": "66fb5ea2d4d1682ff8a663bf7e788913604996a0",
+      "file": "decoder.int8.onnx",
+      "size": 2037458645,
+      "digest": "c43c853fa6e97d08365cb8a5502b360b595cd43c00dc60e4d8ca7cc18cad460b"
+    },
+    {
+      "repo": "ilmina/qwen3-asr-1.7b-sherpa-onnx",
+      "rev": "66fb5ea2d4d1682ff8a663bf7e788913604996a0",
+      "file": "encoder.int8.onnx",
+      "size": 314222162,
+      "digest": "436fbd910a0c8914851e5ac1354e807be9f283d08a5da728adaa609731c41469"
+    },
+    {
+      "repo": "ilmina/qwen3-asr-1.7b-sherpa-onnx",
+      "rev": "66fb5ea2d4d1682ff8a663bf7e788913604996a0",
+      "file": "tokenizer/merges.txt",
+      "size": 1671853,
+      "digest": "31349551d90c7606f325fe0f11bbb8bd5fa0d7c7"
+    },
+    {
+      "repo": "ilmina/qwen3-asr-1.7b-sherpa-onnx",
+      "rev": "66fb5ea2d4d1682ff8a663bf7e788913604996a0",
+      "file": "tokenizer/tokenizer_config.json",
+      "size": 12487,
+      "digest": "b93109843922a40c6654c5449d3bf95372267c66"
+    },
+    {
+      "repo": "ilmina/qwen3-asr-1.7b-sherpa-onnx",
+      "rev": "66fb5ea2d4d1682ff8a663bf7e788913604996a0",
+      "file": "tokenizer/vocab.json",
+      "size": 2776833,
+      "digest": "4783fe10ac3adce15ac8f358ef5462739852c569"
+    }
+  ],
+  "parakeet": [
+    {
+      "repo": "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
+      "rev": "47ae16ffe8296c615b38407145d645adf5f9e8c0",
+      "file": "decoder.int8.onnx",
+      "size": 11845274,
+      "digest": "0222a86147299d4dee90edf95b6d13827edb42ad8b7c9cf0b2582f030937c0b5"
+    },
+    {
+      "repo": "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
+      "rev": "47ae16ffe8296c615b38407145d645adf5f9e8c0",
+      "file": "encoder.int8.onnx",
+      "size": 653312901,
+      "digest": "269c3819b33395c9a85b68afa6378d76cb52ccb2f38cb9e657285c23e0a1ebe8"
+    },
+    {
+      "repo": "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
+      "rev": "47ae16ffe8296c615b38407145d645adf5f9e8c0",
+      "file": "joiner.int8.onnx",
+      "size": 6355277,
+      "digest": "cbd02f3696e9944970111fb439d9c3fd365a80374565f13f2b9c7007d253fc98"
+    },
+    {
+      "repo": "csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8",
+      "rev": "47ae16ffe8296c615b38407145d645adf5f9e8c0",
+      "file": "tokens.txt",
+      "size": 93939,
+      "digest": "fc43e1c723e262df60b70e1919614417162d1fe2"
+    }
+  ],
+  "emotion": [
+    {
+      "repo": "Aniemore/wav2vec2-xlsr-53-russian-emotion-recognition",
+      "rev": "3a4ab5c8bef1495ddb8a5ba801234fa37a2954e7",
+      "file": "config.json",
+      "size": 2925,
+      "digest": "c1ecf614dc1cb163054db86ac915774cb0b32d05"
+    },
+    {
+      "repo": "Aniemore/wav2vec2-xlsr-53-russian-emotion-recognition",
+      "rev": "3a4ab5c8bef1495ddb8a5ba801234fa37a2954e7",
+      "file": "model.safetensors",
+      "size": 1266034748,
+      "digest": "d8c49be01c68d7bb469ac2d3df428598d906a8c7c8f2e8ef1847dcaccad97c85"
+    },
+    {
+      "repo": "Aniemore/wav2vec2-xlsr-53-russian-emotion-recognition",
+      "rev": "3a4ab5c8bef1495ddb8a5ba801234fa37a2954e7",
+      "file": "preprocessor_config.json",
+      "size": 256,
+      "digest": "67dee51bf073271c3a11d2a8768d86288a0d9f83"
+    },
+    {
+      "repo": "Aniemore/wav2vec2-xlsr-53-russian-emotion-recognition",
+      "rev": "3a4ab5c8bef1495ddb8a5ba801234fa37a2954e7",
+      "file": "special_tokens_map.json",
+      "size": 85,
+      "digest": "25bc39604f72700b3b8e10bd69bb2f227157edd1"
+    },
+    {
+      "repo": "Aniemore/wav2vec2-xlsr-53-russian-emotion-recognition",
+      "rev": "3a4ab5c8bef1495ddb8a5ba801234fa37a2954e7",
+      "file": "tokenizer_config.json",
+      "size": 520,
+      "digest": "9a9109f025b35135c3be98974681e43deaafdeec"
+    },
+    {
+      "repo": "Aniemore/wav2vec2-xlsr-53-russian-emotion-recognition",
+      "rev": "3a4ab5c8bef1495ddb8a5ba801234fa37a2954e7",
+      "file": "trainer_state.json",
+      "size": 542212,
+      "digest": "1ef1e6be070c0566dae6a958e88d6c5f2cf11c06"
+    },
+    {
+      "repo": "Aniemore/wav2vec2-xlsr-53-russian-emotion-recognition",
+      "rev": "3a4ab5c8bef1495ddb8a5ba801234fa37a2954e7",
+      "file": "vocab.json",
+      "size": 387,
+      "digest": "7605a21c3ef6a87c6bcf8a5e86fc0b27605b082e"
+    }
+  ]
+}
