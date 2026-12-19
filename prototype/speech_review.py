@@ -15,6 +15,20 @@ def similarity(a, b):
     return SequenceMatcher(None, normalized(a), normalized(b), autojunk=False).ratio()
 
 
+def playback_match(expected, heard):
+    score = similarity(expected, heard)
+    # A missing short word can change meaning despite very high character overlap.
+    pattern = "[а-яёәөүҗңһ0-9]+"
+    target = re.findall(pattern, expected.lower())
+    words = re.findall(pattern, heard.lower())
+    if len(words) < len(target):
+        alignment = SequenceMatcher(None, target, words, autojunk=False)
+        for tag, i, j, _, _ in alignment.get_opcodes():
+            if tag == "delete":
+                score -= min(0.45, 0.23 * (j - i))
+    return max(0.0, score)
+
+
 def recognize_batch(key, clips):
     import sherpa_onnx
 
@@ -73,6 +87,23 @@ def choose_ru(original, qwen, para):
     return qwen
 
 
+def redundant_prefix(prev, cur, other):
+    # Only reconcile a newly recovered prefix across a gap in speaker activity.
+    if (
+        "initial_ru" not in cur
+        or prev.get("separated")
+        or cur.get("separated")
+        or "_solo" in prev
+        or "_solo" not in cur
+        or not 0.1 <= cur["start"] - prev["end"] <= 2
+        or prev["end"] - prev["start"] > 0.8
+        or not re.fullmatch("[А-Яа-яЁё]{1,6}", prev["ru"].strip())
+    ):
+        return False
+    expected = normalized(prev["ru"]) + normalized(cur["initial_ru"])
+    return normalized(cur["ru"]) == expected and normalized(other) == expected
+
+
 def analyze_lines(original, turns, report, stage):
     from expressive import contour, emotion_model
     import torch
@@ -98,12 +129,19 @@ def analyze_lines(original, turns, report, stage):
         report["review_models"].append("Qwen3-ASR 1.7B")
         if ids:
             report["review_models"].append("Parakeet TDT v3")
+        redundant = []
         for i, other in zip(ids, extra, strict=True):
             t = turns[i]
             text = choose_ru(t["ru"], primary[i], other)
             if text != t["ru"]:
                 t["initial_ru"] = t["ru"]
                 t["ru"] = text
+                if i > 0 and redundant_prefix(turns[i - 1], t, other):
+                    redundant.append(i - 1)
+        for i in reversed(redundant):
+            turns.pop(i)
+            clips.pop(i)
+        report["reconciled_prefixes"] = len(redundant)
     stage("emotion", 62)
     if ready("emotion"):
         predict = emotion_model()
@@ -132,7 +170,7 @@ class TatarReader:
         import torch
 
         features = self.processor(
-            resample(wave, RATE, 16000),
+            np.pad(resample(wave, RATE, 16000), 4800),
             sampling_rate=16000,
             return_tensors="pt",
             return_attention_mask=True,

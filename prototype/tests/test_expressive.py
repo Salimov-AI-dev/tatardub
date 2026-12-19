@@ -123,3 +123,25 @@ def test_progress_counts_only_persisted_blocks(monkeypatch, tmp_path):
     assert row["done"] == 7 and not row["ready"]
     part.replace(path)
     assert fetch.progress()["models"][0]["ready"]
+
+
+def test_reconcile_only_confirmed_prefix_without_own_activity():
+    from speech_review import redundant_prefix
+
+    previous = dict(start=1, end=1.5, ru="Это")
+    current = dict(start=2, end=4, initial_ru="мой дом.", ru="Это мой дом.", _solo=(2, 4))
+    assert redundant_prefix(previous, current, "Это мой дом")
+    assert not redundant_prefix(previous, current, "Мой дом.")
+    assert not redundant_prefix(dict(previous, ru="Это!"), current, current["ru"])
+    assert not redundant_prefix(dict(previous, _solo=(1, 1.5)), current, current["ru"])
+    assert not redundant_prefix(dict(previous, separated=True), current, current["ru"])
+
+
+def test_missing_short_words_retrigger_even_on_long_lines():
+    from speech_review import playback_match
+
+    assert (
+        playback_match("Кара, теге ярда кечкенә ут янып китте.", "Теге ярда кечкенә ут янып китте.")
+        < 0.78
+    )
+    assert playback_match("Бу — иске маяк.", "Бу иске маяк!") == 1

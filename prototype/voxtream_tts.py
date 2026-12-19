@@ -111,7 +111,7 @@ def best_take(engine, path, prompt, t, seed, room, reader):
     from tatardub_lab.text import normalize_tatar
     from dialogue import syllables
     from expressive import transfer
-    from speech_review import similarity
+    from speech_review import playback_match
     from itertools import repeat
     import torch
 
@@ -162,7 +162,7 @@ def best_take(engine, path, prompt, t, seed, room, reader):
         match = 1.0
         if reader:
             heard = reader.read(fitted)
-            match = similarity(text, heard)
+            match = playback_match(text, heard)
             meta.update(heard_tt=heard, speech_match=round(match, 3))
         score = match - 0.45 * max(0, speed - 1.15)
         if best is None or score > best[0]:
