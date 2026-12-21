@@ -311,14 +311,16 @@ def translate(turns: list[dict]) -> None:
         translator.close()
 
 
-def translate_hy(turns: list[dict], folder: Path, stage: Callable, report: dict) -> None:
+def translate_hy(
+    turns: list[dict], folder: Path, stage: Callable, report: dict, preload=None
+) -> None:
     from dub_gpu import load_translator
 
     if report.get("voice_mode") == "voxtream":
         from dialogue import compact_sources
 
         compact_sources(folder, turns, report["duration"], report)
-    translator = load_translator(folder, report)
+    translator = load_translator(folder, report, preload)
     try:
         if report.get("voice_mode") == "voxtream":
             from dialogue import translate_scene
@@ -347,6 +349,8 @@ def direct_speech(
     report: dict,
     stage: Callable,
     roles=None,
+    cache=None,
+    bed=None,
 ) -> list[np.ndarray]:
     from tatardub_lab.text import normalize_tatar
     from anadil_trial import Anadil, synthesize
@@ -374,8 +378,19 @@ def direct_speech(
         )
         for k, p in roles.items()
     ]
+    if cache and bed is not None and cache.takes is None:
+        cache.save_analysis(report, original, bed, roles)
     stage("speech", 77)
     from dub_gpu import memory_mib
+    from speech_review import TatarReader, ready
+
+    if enhanced and cache and cache.takes is not None:
+        import torch
+
+        torch.set_num_threads(8)
+        reader = TatarReader() if ready("tt") else None
+        report["reused_takes"] = len(cache.takes)
+        return character_audio(original, roles, turns, cache.takes, duration, report, stage, reader)
 
     gpu = memory_mib() >= 4590
     try:
@@ -392,7 +407,6 @@ def direct_speech(
         model = Anadil()
         report["tts_fallback"] = "cuda initialization"
     report["tts_device"] = model.device
-    from speech_review import TatarReader, ready
 
     reader = TatarReader() if ready("tt") else None
     if reader:
@@ -439,13 +453,8 @@ def direct_speech(
             report["tts_device"] = "cpu"
         wave = trim_padding(raw)
         room = capacity(turns, i, duration)
-        if enhanced or reader:
-            wave = choose_take(model, ref, text, seed, wave, t, room, reader)
-        if enhanced:
-            fitted, speed = wave, 1.0
-        else:
-            fitted, speed = fit(wave, room)
-        audio.append(fitted)
+        audio.append(wave)
+        speed = 1.0
         t.update(
             spoken_tt=text,
             synthesis_device=model.device,
@@ -454,7 +463,29 @@ def direct_speech(
             tempo=round(speed, 3),
             timing_warning=speed > 1.35,
         )
-        stage("speech", 77 + round((11 if enhanced else 18) * (i + 1) / len(turns)))
+        stage("speech", 77 + round(6 * (i + 1) / len(turns)))
+    # Review first takes together so the GPU changes models once per phase.
+    if reader:
+        model.park(True)
+        reader.accelerate(report)
+        for i, wave in enumerate(audio):
+            reader.read(wave)
+            stage("review", 83 + round(3 * (i + 1) / len(audio)))
+        reader.release()
+        model.park(False)
+    for i, t in enumerate(turns):
+        room = capacity(turns, i, duration)
+        wave = audio[i]
+        if enhanced or reader:
+            wave = choose_take(
+                model, prompts[t["speaker"]], t["spoken_tt"], 1729 + 10 * i, wave, t, room, reader
+            )
+        t["raw_speech_seconds"] = round(len(wave) / RATE, 3)
+        if not enhanced:
+            wave, speed = fit(wave, room)
+            t.update(tempo=round(speed, 3), timing_warning=speed > 1.35)
+        audio[i] = wave
+        stage("retakes", 86 + round((2 if enhanced else 9) * (i + 1) / len(turns)))
     if enhanced:
         import torch
 
@@ -462,6 +493,8 @@ def direct_speech(
         gc.collect()
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
+        if cache and bed is not None:
+            cache.save_analysis(report, original, bed, roles, audio)
         return character_audio(original, roles, turns, audio, duration, report, stage, reader)
     return audio
 
@@ -589,6 +622,8 @@ def render(
     bed: np.ndarray,
     stage: Callable[[str, int], None],
     source16=None,
+    preload=None,
+    cache=None,
 ) -> None:
     """Run downstream providers on the selected speech and 44.1 kHz stereo bed."""
     duration = info["duration"]
@@ -648,7 +683,7 @@ def render(
     mode = report["voice_mode"]
     if mode in {"anadil", "anadil_plus", "seed", "voxtream"}:
         report["translator"] = "Hy-MT3-7B"
-        translate_hy(turns, folder, stage, report)
+        translate_hy(turns, folder, stage, report, preload)
     else:
         report["translator"] = "NLLB-600M"
         translate(turns)
@@ -658,7 +693,7 @@ def render(
         audio = synthesize(original, turns, duration, report, stage, roles, folder)
     elif mode in {"anadil", "anadil_plus"}:
         del refs
-        audio = direct_speech(original, turns, duration, report, stage, roles)
+        audio = direct_speech(original, turns, duration, report, stage, roles, cache, bed)
     else:
         audio = converted_speech(original, turns, duration, report, stage, refs, mix, roles)
     stage("export", 96)
@@ -749,7 +784,8 @@ def run(
         now = time.perf_counter()
         if report.get("stage") != name:
             if "stage" in report:
-                report["stages"][report["stage"]] = round(now - prev, 3)
+                prior = report["stage"]
+                report["stages"][prior] = round(report["stages"].get(prior, 0) + now - prev, 3)
             prev = now
             gc.collect()
         devices = [report.get(k, "cpu") for k in ("asr_device", "translation_device", "tts_device")]
@@ -772,7 +808,11 @@ def run(
         save_progress(folder / "progress.json", report)
         print("separate", done, total, flush=True)
 
-    with memory:
+    from concurrent.futures import ThreadPoolExecutor
+    from contextlib import ExitStack
+    from dub_gpu import preload_translation
+
+    with memory, ExitStack() as cleanup:
         stage("prepare", 2)
         info = inspect_clip(path)
         choices = [a["index"] for a in info["tracks"]]
@@ -790,6 +830,45 @@ def run(
                 track=track,
                 background=background,
             )
+        cache = None
+        if voice_mode in {"anadil", "anadil_plus"}:
+            from studio_cache import JobCache
+
+            cache = JobCache.open(folder, report, separator)
+        if cache:
+            cached = cache.replay()
+            if cached:
+                report.update(cached)
+                stage("done", 100)
+                cache.complete()
+                return report
+            checkpoint = cache.analysis()
+            if checkpoint:
+                record, original, bed, roles = checkpoint
+                report.update(record)
+                turns = report["turns"]
+                report.update(stage="prepare", progress=2)
+                audio = direct_speech(
+                    original, turns, info["duration"], report, stage, roles, cache, bed
+                )
+                stage("export", 96)
+                assemble(folder, path, info, turns, audio, bed)
+                report.update(status="completed", output_bytes=(folder / "dub.mp4").stat().st_size)
+                stage("done", 100)
+                cache.complete()
+                return report
+        preload = None
+        if voice_mode in {"anadil_plus", "anadil"}:
+
+            def warm():
+                model = preload_translation(folder, voice_mode)
+                if model is not None:
+                    cleanup.callback(model.close)
+                return model
+
+            pool = ThreadPoolExecutor(max_workers=1)
+            preload = pool.submit(warm)
+            cleanup.callback(pool.shutdown)
         for model, (_, files) in MODELS.items():
             if model in SEPARATORS.values() and (
                 background is not None or model != SEPARATORS[separator]
@@ -816,7 +895,9 @@ def run(
                 if background is None
                 else decode(path, track, info["duration"], rate=16000)
             )
-        render(path, folder, info, report, original, bed, stage, source16)
+        render(path, folder, info, report, original, bed, stage, source16, preload, cache)
+        if cache and not report.get("large_translation_fallback"):
+            cache.complete()
     return report
 
 
@@ -837,6 +918,10 @@ def main() -> None:
     parser.add_argument("--voice-consent", action="store_true", required=True)
     parser.add_argument("--private-research", action="store_true", required=True)
     opts = parser.parse_args()
+    if opts.voice_mode == "anadil_plus":
+        from dub_gpu import enable_directml
+
+        enable_directml()
     opts.out.mkdir(exist_ok=False, parents=True)
     try:
         run(

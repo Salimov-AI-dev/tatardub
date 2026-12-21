@@ -26,6 +26,28 @@ def memory_mib() -> int:
         return 0
 
 
+def enable_directml():
+    """Only opt in for the Studio worker, before any ONNX sessions exist."""
+    root = CACHE / "ort-dml"
+    if (
+        os.getenv("TATARDUB_CPU_ONLY") == "1"
+        or os.getenv("TATARDUB_SEED_DML") == "0"
+        or memory_mib() < 1800
+        or not (root / "onnxruntime/capi/DirectML.dll").is_file()
+    ):
+        os.environ.pop("TATARDUB_SEED_DML", None)
+        return
+    sys.path.insert(0, str(root))
+    try:
+        import onnxruntime as ort
+
+        if "DmlExecutionProvider" in ort.get_available_providers():
+            os.environ["TATARDUB_SEED_DML"] = "1"
+    except (ImportError, OSError):
+        sys.path.remove(str(root))
+        os.environ.pop("TATARDUB_SEED_DML", None)
+
+
 def enable_cuda() -> bool:
     lib = TORCH_DIR / "torch/lib"
     if not (lib / "torch_cuda.dll").exists() or not memory_mib():
@@ -65,7 +87,23 @@ def load_whisper(report: dict, *, cpu: bool = False):
     return create("cpu", "int8")
 
 
-def load_translator(folder: Path, report: dict):
+def preload_translation(folder, mode):
+    """Start only the CPU MoE, never a competing GPU provider."""
+    from fetch_dialogue import installed, MODEL, ASSET
+    import psutil
+
+    if (
+        mode not in {"anadil", "anadil_plus"}
+        or not installed()
+        or psutil.virtual_memory().available < 18_000_000_000
+    ):
+        return None
+    from tatardub_lab.hy_mt import HyMT
+
+    return HyMT(folder, MODEL, ASSET["digest"])
+
+
+def load_translator(folder: Path, report: dict, preload=None):
     from tatardub_lab.hy_mt import HyMT
     from fetch_trial import FILES as assets, local_path
 
@@ -76,7 +114,10 @@ def load_translator(folder: Path, report: dict):
             # The MoE weights exceed the whole VRAM budget on the studio machine.
             # Use a memory mapped CPU model. Release it before loading TTS.
             try:
-                model = HyMT(folder, MODEL, ASSET["digest"])
+                model = (preload.result() if preload else None) or HyMT(
+                    folder, MODEL, ASSET["digest"]
+                )
+                report["translator_preloaded"] = bool(preload and preload.result() is not None)
             except (ValueError, RuntimeError, TimeoutError, OSError) as exc:
                 report["large_translation_fallback"] = type(exc).__name__
             else:

@@ -94,6 +94,9 @@ type Progress = {
   asr_device?: string;
   translation_device?: string;
   tts_device?: string;
+  conversion_device?: string;
+  review_device?: string;
+  cache_hit?: "analysis" | "takes" | "complete";
   original_events?: {start:number;end:number}[];
   meta: Meta;
   status: string;
@@ -121,6 +124,9 @@ const stages: Record<string, string> = {
   translate: "Переводим на татарский",
   audition: "Сравниваем голосовые пробы для каждой роли",
   speech: "Синтезируем речь",
+  review: "Проверяем татарскую речь",
+  retakes: "Сравниваем дубли",
+  review_transfer: "Проверяем слова и интонацию после переноса тембра",
   transfer: "Переносим тембры из оригинала",
   export: "Синхронизируем и собираем MP4",
   done: "Готово",
@@ -170,6 +176,9 @@ function Devices({job}: {job: Progress}) {
     {job.translation_device && <small>Перевод · {job.translator} · {device(job.translation_device)}</small>}
     {job.large_translation_fallback && <small>Не удалось запустить 30B. Использована резервная модель 7B.</small>}
     {job.tts_device && <small>Озвучка · {device(job.tts_device)}</small>}
+    {job.review_device && <small>Проверка татарской речи · {device(job.review_device)}</small>}
+    {job.conversion_device && <small>Перенос тембра · {job.conversion_device === "directml+cpu" ? "GPU (DirectML) + CPU" : "CPU"}</small>}
+    {job.cache_hit && <small>{job.cache_hit === "complete" ? "Использован готовый дубляж с теми же настройками" : job.cache_hit === "takes" ? "Восстановлены проверенные дубли Anadil" : "Восстановлены распознавание, голоса и перевод"}</small>}
     {!!job.original_events?.length && <small>Сохранено фрагментов без слов — {job.original_events.length}</small>}
   </div>;
 }

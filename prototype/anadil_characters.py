@@ -176,35 +176,61 @@ def character_audio(original, roles, turns, audio, duration, report, stage, read
     engine = SeedVoice()
     prompts = {k: engine.prepare(role.audio) for k, role in roles.items()}
     report["conversion"] = "Seed-VC v2"
-    output = []
-    for i, (t, wave) in enumerate(zip(turns, audio, strict=True)):
-        role = t["speaker"]
+    output = list(audio)
+    pending = list(range(len(turns)))
+    for attempt in range(2):
+        if not pending:
+            break
+        if attempt and hasattr(engine, "resume"):
+            engine.resume()
+        candidates = {}
+        for index, i in enumerate(pending):
+            t = turns[i]
+            role = t["speaker"]
+            t["conversion_attempts"] = attempt + 1
+            try:
+                candidates[i] = engine.convert(
+                    audio[i],
+                    prompts[role],
+                    steps=20 + 4 * attempt,
+                    seed=1729 + role + attempt * 10000,
+                )
+            except (ValueError, RuntimeError) as exc:
+                t["conversion_fallback"] = type(exc).__name__
+            report["conversion_device"] = "directml+cpu" if getattr(engine, "dml", False) else "cpu"
+            if getattr(engine, "fallback", None):
+                report["transfer_fallback"] = engine.fallback
+            stage(
+                "transfer",
+                88 + attempt * 5 + round((1 if attempt else 4) * (index + 1) / len(pending)),
+            )
+        if hasattr(engine, "release"):
+            engine.release()
+        if hasattr(reader, "accelerate"):
+            reader.accelerate(report)
+        pending = []
+        for i, candidate in candidates.items():
+            t = turns[i]
+            metrics = (
+                review(reader, t.get("spoken_tt", ""), candidate)
+                if np.isfinite(candidate).all() and len(candidate)
+                else {}
+            )
+            issue = conversion_issue(audio[i], candidate, t, metrics)
+            if not issue:
+                output[i] = candidate
+                t.update(metrics, voice_model="Anadil + Seed-VC v2")
+            elif attempt == 0 and issue in {"diction", "flat_pitch"}:
+                t["conversion_retry"] = issue
+                pending.append(i)
+            else:
+                t["conversion_fallback"] = issue
+        if hasattr(reader, "release"):
+            reader.release()
+        stage("review_transfer", 93 if not attempt else 95)
+    for i, (t, wave) in enumerate(zip(turns, output, strict=True)):
         source = original[round(t["start"] * RATE) : round(t["end"] * RATE)]
         if t.get("separated"):
             source = np.empty(0, dtype="f")
-        for attempt in range(2):
-            t["conversion_attempts"] = attempt + 1
-            try:
-                candidate = engine.convert(
-                    wave, prompts[role], steps=20 + 4 * attempt, seed=1729 + role + attempt * 10000
-                )
-                metrics = (
-                    review(reader, t.get("spoken_tt", ""), candidate)
-                    if np.isfinite(candidate).all() and len(candidate)
-                    else {}
-                )
-                issue = conversion_issue(wave, candidate, t, metrics)
-                if not issue:
-                    wave = candidate
-                    t.update(metrics, voice_model="Anadil + Seed-VC v2")
-                    break
-                if attempt == 0 and issue in {"diction", "flat_pitch"}:
-                    t["conversion_retry"] = issue
-                    continue
-                t["conversion_fallback"] = issue
-            except (ValueError, RuntimeError) as exc:
-                t["conversion_fallback"] = type(exc).__name__
-            break
-        output.append(align(wave, source, t, capacity(turns, i, duration)))
-        stage("transfer", 88 + round(7 * (i + 1) / len(turns)))
+        output[i] = align(wave, source, t, capacity(turns, i, duration))
     return output

@@ -52,9 +52,29 @@ class SeedVoice:
     def __init__(self) -> None:
         verify_seed()
         self.bands = np.load(ROOT / "mel_basis.npy", allow_pickle=False)
-        self.nets = {
-            key: graph(key) for key in ("content", "regulator", "campplus", "estimator", "vocoder")
-        }
+        self.nets = {key: graph(key) for key in ("content", "regulator", "campplus")}
+        self.fallback = None
+        self.resume()
+
+    def release(self):
+        for key in ("estimator", "vocoder"):
+            self.nets.pop(key, None)
+
+    def resume(self):
+        self.dml = os.getenv("TATARDUB_SEED_DML") == "1"
+        try:
+            for key in ("estimator", "vocoder"):
+                self.nets[key] = graph(key)
+        except Exception as exc:
+            if not self.dml:
+                raise
+            self.cpu_retry(exc)
+
+    def cpu_retry(self, exc):
+        self.fallback = type(exc).__name__
+        self.release()
+        os.environ.pop("TATARDUB_SEED_DML", None)
+        self.resume()
 
     def _content(self, audio16: np.ndarray, frames: int) -> np.ndarray:
         audio = (audio16 - audio16.mean()) / np.sqrt(audio16.var() + 1e-7)
@@ -79,6 +99,15 @@ class SeedVoice:
         self, wave: np.ndarray, ref: Prompt, *, steps: int = 20, seed: int = 42
     ) -> np.ndarray:
         check_wave(wave)
+        try:
+            return self._convert(wave, ref, steps, seed)
+        except Exception as exc:
+            if not self.dml:
+                raise
+            self.cpu_retry(exc)
+        return self._convert(wave, ref, steps, seed)
+
+    def _convert(self, wave, ref, steps, seed):
         prefix = ref.mel.shape[1]
         count = len(wave) // HOP
         if count + prefix > 30 * (RATE // HOP) or not 4 <= steps <= 50:

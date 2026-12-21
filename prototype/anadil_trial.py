@@ -97,6 +97,22 @@ class Anadil:
             lm.setup_cache(1, 1024, "cuda", torch.float16)
         self.device = "cuda+cpu"
 
+    def park(self, parked):
+        """Temporarily move the same weights, preserving their dtype and hooks."""
+        if self.device != "cuda+cpu":
+            return
+        model = self.model
+        embedding = model.base_lm.embed_tokens
+        model.base_lm.embed_tokens = self.torch.nn.Identity()
+        try:
+            for name, module in model.named_children():
+                if name != "audio_vae":
+                    module.to("cpu" if parked else "cuda")
+        finally:
+            model.base_lm.embed_tokens = embedding
+        if parked:
+            self.torch.cuda.empty_cache()
+
     def reference(self, x: np.ndarray) -> dict:
         torch = self.torch
         vae = self.model.audio_vae

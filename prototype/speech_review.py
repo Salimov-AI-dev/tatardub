@@ -394,7 +394,68 @@ class TatarReader:
             folder, local_files_only=True, use_safetensors=True, dtype=torch.float32
         ).eval()
 
+        self.hooks = []
+        self.cache = {}
+        self.accelerated = False
+        self.report = None
+
+    def accelerate(self, report):
+        """Keep decoder and weights in FP32. Only move the expensive encoder."""
+        import torch
+        from dub_gpu import memory_mib
+
+        self.report = report
+        report.setdefault("review_device", "cpu")
+        if self.accelerated or not torch.cuda.is_available() or memory_mib() < 3450:
+            return
+        try:
+            # Whisper.generate infers the device for token ids from conv1.
+            # Keep both the input convolutions and decoder on CPU.
+            layers = self.model.get_encoder().layers
+            layers.cuda()
+            self.hooks.append(
+                layers[0].register_forward_pre_hook(
+                    lambda module, args: (args[0].cuda(), *args[1:])
+                )
+            )
+            self.hooks.append(
+                layers[-1].register_forward_hook(lambda module, args, out: (out[0].cpu(), *out[1:]))
+            )
+            self.accelerated = True
+            report["review_device"] = "cuda+cpu"
+        except (RuntimeError, MemoryError) as exc:
+            report["review_fallback"] = type(exc).__name__
+            self.release()
+
+    def release(self):
+        import torch
+
+        for hook in self.hooks:
+            hook.remove()
+        self.hooks.clear()
+        self.model.get_encoder().layers.cpu()
+        self.accelerated = False
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+
     def read(self, wave):
+        import hashlib
+
+        key = hashlib.sha256(wave.tobytes()).digest()
+        if key not in self.cache:
+            try:
+                self.cache[key] = self.decode(wave)
+            except RuntimeError as exc:
+                if not self.accelerated:
+                    raise
+                self.report["review_fallback"] = type(exc).__name__
+                self.release()
+                self.report["review_device"] = "cpu"
+            if key not in self.cache:
+                self.cache[key] = self.decode(wave)
+        return self.cache[key]
+
+    def decode(self, wave):
         import torch
 
         features = self.processor(

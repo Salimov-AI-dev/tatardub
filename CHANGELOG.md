@@ -1,5 +1,11 @@
 # Changelog
 
+## Local Studio acceleration — 2026-12-22
+
+- Use DirectML for the Seed-VC estimator and vocoder, and CUDA FP32 for the Tatar Whisper encoder blocks with CPU fallback.
+- Group first takes and checks by device, retry only suspect takes, and preload the CPU MoE on hosts with enough available memory.
+- Reuse owner-scoped analysis, checked Anadil takes and exports. Report cache hits, device selection and cumulative stage times.
+
 ## Dialogue boundary recovery — 2026-12-21
 
 - Recover missing sentence boundaries from ASR word timings and reconnect cut-off continuations on the same activity channel.
