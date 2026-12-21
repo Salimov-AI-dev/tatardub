@@ -67,12 +67,15 @@ type Line = {
   ru: string;
   tt?: string;
   timing_warning?: boolean;
+  sync_error_ms?: number;
+  conversion_fallback?: string;
   hold?: { vowel: string; applied?: number };
 };
-type VoiceMode = "voxtream" | "classic" | "profile" | "anadil" | "seed";
+type VoiceMode = "voxtream" | "classic" | "profile" | "anadil" | "anadil_plus" | "seed";
 const modeNames: Record<VoiceMode, string> = {
-  voxtream: "VoXtream3 · с интонацией",
+  anadil_plus: "Anadil · голоса персонажей",
   anadil: "Anadil · прямой синтез",
+  voxtream: "VoXtream3 · с интонацией",
   seed: "Seed-VC · перенос тембра",
   profile: "OpenVoice · с подбором",
   classic: "OpenVoice · обычный",
@@ -594,7 +597,7 @@ function App() {
                 <progress max={100} value={job?.progress ?? 0} />
                 <b>{job?.stage ? stages[job.stage] : "Запускаем обработчик"}</b>
                 {job?.turns && (job.stage === "translate" ||
-                  (job.stage === "speech" && (job.voice_mode === "anadil" || job.voice_mode === "voxtream"))) && (
+                  (job.stage === "speech" && (job.voice_mode === "anadil_plus" || job.voice_mode === "anadil" || job.voice_mode === "voxtream"))) && (
                   <p>Готово реплик — {job.turns.filter(t =>
                     job.stage === "translate" ? t.tt : t.timing_warning !== undefined
                   ).length} из {job.turns.length}</p>
@@ -647,6 +650,7 @@ function App() {
                 <small>
                   {mode === "voxtream" && pending.length > 0 && <strong>До завершения загрузки часть проверок недоступна. </strong>}
                   {mode === "voxtream" ? "Hy-MT3 учитывает соседние реплики. VoXtream3 использует голоса персонажей, ритм и интонацию оригинала. Для каждого героя желательно 6–10 секунд речи без других голосов."
+                    : mode === "anadil_plus" ? "Anadil озвучивает перевод Hy-MT3. Seed-VC переносит тембр каждого героя. Длина фраз и паузы подстраиваются под исходную речь."
                     : mode === "anadil" ? "Hy-MT3 переводит реплики. Anadil озвучивает их по образцу голоса каждого персонажа."
                     : mode === "seed" ? "Hy-MT3 переводит реплики. Seed-VC переносит тембр персонажа на речь Silero."
                     : mode === "profile" ? "NLLB и OpenVoice с автоматическим подбором голоса Silero для каждой роли."
@@ -766,6 +770,8 @@ function App() {
                       {Math.round(t.hold.applied * 1000)} мс
                     </small>
                   )}
+                  {t.conversion_fallback && <em>Сохранён прямой голос Anadil</em>}
+                  {t.sync_error_ms !== undefined && Math.abs(t.sync_error_ms)>250 && <em>Конец фразы {t.sync_error_ms<0?"раньше":"позже"} на {Math.abs(t.sync_error_ms)} мс</em>}
                   {t.timing_warning && <em>Быстрая речь</em>}
                 </span>
                 <Play size={15} />

@@ -354,13 +354,13 @@ def analyze(model, x, turns, report, stage):
     return out
 
 
-def enroll(original, turns, *, automatic=False, extended=False):
+def enroll(original, turns, *, automatic=False, extended=False, dialogue=False, source16=None):
     encoder = role_encoder() if automatic else SpeakerEncoder()
     if automatic:
         from role_match import ERes2NetV2, match_roles
 
         if isinstance(encoder, ERes2NetV2):
-            match_roles(original, turns, encoder)
+            match_roles(original, turns, encoder, dialogue=dialogue, source16=source16)
     for t in turns:
         t.pop("_region", None)
     roles = {}

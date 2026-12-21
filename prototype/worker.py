@@ -29,6 +29,18 @@ from voices import RATE, OpenVoice, SpeakerEncoder, cluster, fundamental, refere
 LAB = Path(__file__).resolve().parents[2] / "tatardub-lab"
 
 
+def save_progress(path: Path, value: dict) -> None:
+    """A concurrent Windows reader may briefly prevent replacement of progress.json."""
+    for attempt in range(9):
+        try:
+            atomic_json(path, value)
+            return
+        except PermissionError:
+            if attempt == 8:
+                raise
+            time.sleep(min(0.25, 0.02 * 2**attempt))
+
+
 def group_words(words: list[tuple], duration: float) -> list[dict]:
     groups = []
     for start, end, text in words:
@@ -320,6 +332,9 @@ def direct_speech(
 ) -> list[np.ndarray]:
     from tatardub_lab.text import normalize_tatar
     from anadil_trial import Anadil, synthesize
+    from anadil_characters import choose_take, character_audio
+
+    enhanced = report.get("voice_mode") == "anadil_plus"
     from quality_set import first_pause
 
     stage("references", 75)
@@ -398,7 +413,12 @@ def direct_speech(
             model = Anadil()
             report["tts_device"] = "cpu"
         wave = trim_padding(raw)
-        fitted, speed = fit(wave, capacity(turns, i, duration))
+        room = capacity(turns, i, duration)
+        if enhanced:
+            wave = choose_take(model, ref, text, seed, wave, t, room)
+            fitted, speed = wave, 1.0
+        else:
+            fitted, speed = fit(wave, room)
         audio.append(fitted)
         t.update(
             spoken_tt=text,
@@ -408,7 +428,15 @@ def direct_speech(
             tempo=round(speed, 3),
             timing_warning=speed > 1.35,
         )
-        stage("speech", 77 + round(18 * (i + 1) / len(turns)))
+        stage("speech", 77 + round((11 if enhanced else 18) * (i + 1) / len(turns)))
+    if enhanced:
+        import torch
+
+        del model, prompts
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+        return character_audio(original, roles, turns, audio, duration, report, stage)
     return audio
 
 
@@ -534,6 +562,7 @@ def render(
     original: np.ndarray,
     bed: np.ndarray,
     stage: Callable[[str, int], None],
+    source16=None,
 ) -> None:
     """Run downstream providers on the selected speech and 44.1 kHz stereo bed."""
     duration = info["duration"]
@@ -557,7 +586,9 @@ def render(
             original,
             turns,
             automatic=not report["speaker_request"],
-            extended=report["voice_mode"] == "voxtream",
+            extended=report["voice_mode"] in {"voxtream", "anadil_plus"},
+            dialogue=report["voice_mode"] == "anadil_plus",
+            source16=source16,
         )
         if any("activity_slot" in t for t in turns):
             report["diarization"] = "ERes2NetV2 · границы Nemotron-3"
@@ -567,11 +598,14 @@ def render(
     restore(report.pop("detected_events", []), turns, original, bed, report)
     if not turns:
         raise ValueError("В отрывке не найдено слов для перевода.")
-    if report["voice_mode"] == "voxtream" and report.get("background_mode") in {
+    if report["voice_mode"] in {"voxtream", "anadil_plus"} and report.get("background_mode") in {
         "mdx-voc-ft",
         "tiger-dnr",
     }:
-        from scene_audio import ambient_mix
+        from scene_audio import ambient_mix, scene_scores
+
+        if report["voice_mode"] == "anadil_plus":
+            scores = scene_scores(resample(mix, RATE, 16000))
 
         ambient_mix(
             bed, decode(path, report["track"], duration, 2, rate=MIX_RATE), turns, scores, report
@@ -585,7 +619,7 @@ def render(
     report["voices"] = [{"speaker": k, "seconds": round(len(w) / RATE, 2)} for k, w in refs.items()]
     stage("translate", 65)
     mode = report["voice_mode"]
-    if mode in {"anadil", "seed", "voxtream"}:
+    if mode in {"anadil", "anadil_plus", "seed", "voxtream"}:
         report["translator"] = "Hy-MT3-7B"
         translate_hy(turns, folder, stage, report)
     else:
@@ -595,7 +629,7 @@ def render(
         from voxtream_tts import synthesize
 
         audio = synthesize(original, turns, duration, report, stage, roles, folder)
-    elif mode == "anadil":
+    elif mode in {"anadil", "anadil_plus"}:
         del refs
         audio = direct_speech(original, turns, duration, report, stage, roles)
     else:
@@ -697,7 +731,7 @@ def run(
         report.update(
             stage=name, progress=percent, elapsed=round(now - started, 3), peak_rss=memory.peak
         )
-        atomic_json(folder / "progress.json", report)
+        save_progress(folder / "progress.json", report)
         print(percent, name, flush=True)
 
     def chunk(done: int, total: int) -> None:
@@ -708,7 +742,7 @@ def run(
             elapsed=round(time.perf_counter() - started, 3),
             peak_rss=memory.peak,
         )
-        atomic_json(folder / "progress.json", report)
+        save_progress(folder / "progress.json", report)
         print("separate", done, total, flush=True)
 
     with memory:
@@ -748,7 +782,14 @@ def run(
             report.update(background_mode="dedicated", background_gain=0.65)
             bed = decode(path, background, info["duration"], 2, rate=MIX_RATE) * 0.65
             original = decode(path, track, info["duration"])
-        render(path, folder, info, report, original, bed, stage)
+        source16 = None
+        if voice_mode == "anadil_plus":
+            source16 = (
+                resample(voice, MIX_RATE, 16000)
+                if background is None
+                else decode(path, track, info["duration"], rate=16000)
+            )
+        render(path, folder, info, report, original, bed, stage, source16)
     return report
 
 
@@ -762,7 +803,7 @@ def main() -> None:
     parser.add_argument("--separator", choices=tuple(SEPARATORS), default="mdx-voc-ft")
     parser.add_argument(
         "--voice-mode",
-        choices=("classic", "profile", "anadil", "seed", "voxtream"),
+        choices=("classic", "profile", "anadil", "anadil_plus", "seed", "voxtream"),
         default="classic",
     )
     parser.add_argument("--experimental-holds", action="store_true")
@@ -788,7 +829,7 @@ def main() -> None:
         data = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
         msg = str(e) if isinstance(e, ValueError) else "Ошибка обработки. Проверьте файл и модели."
         data.update(status="failed", message=msg[:300])
-        atomic_json(path, data)
+        save_progress(path, data)
         raise
 
 

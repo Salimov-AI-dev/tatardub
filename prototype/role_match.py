@@ -23,7 +23,31 @@ class ERes2NetV2(SpeakerEncoder):
         return normalize(result.reshape(-1))
 
 
-def reconcile(turns: list[dict], vectors: np.ndarray, strong: list[int]) -> None:
+def consolidate_short_roles(clusters, turns, similarities):
+    """Match sparse replies when there is one well supported narrator in a dialogue."""
+    recurring = [g for g in clusters.values() if len(g) >= 2]
+    single = [k for k, g in clusters.items() if len(g) == 1]
+    if len(recurring) != 1 or len(single) != 2:
+        return
+    first, second = single
+    a, b = clusters[first][0], clusters[second][0]
+    sides = [turns[a], turns[b]]
+    if any(t.get("separated") or "_solo" not in t or t["end"] - t["start"] > 3.5 for t in sides):
+        return
+    if sides[0]["speaker"] != sides[1]["speaker"] or sides[0]["end"] > sides[1]["start"]:
+        return
+    core = recurring[0]
+    inner = similarities[np.ix_(core, core)]
+    cohesion = float((inner.sum() - np.trace(inner)) / (len(core) * (len(core) - 1)))
+    match = float(similarities[a, b])
+    nearest = max(float(similarities[i, core].mean()) for i in [a, b])
+    if cohesion >= 0.71 and match >= 0.52 and nearest <= min(match + 0.075, cohesion - 0.125):
+        clusters[first].extend(clusters.pop(second))
+        for t in sides:
+            t["paired_reply"] = True
+
+
+def reconcile(turns: list[dict], vectors: np.ndarray, strong: list[int], *, dialogue=False) -> None:
     if len(strong) < 2:
         return
     slots = np.array([t["speaker"] for t in turns])
@@ -53,6 +77,8 @@ def reconcile(turns: list[dict], vectors: np.ndarray, strong: list[int]) -> None
         competing = max((max(sim[i, k], sim[j, k]) for k in strong if k not in (i, j)), default=0.0)
         if sim[i, j] >= competing + 0.10:
             clusters[left].extend(clusters.pop(right))
+    if dialogue:
+        consolidate_short_roles(clusters, turns, sim)
     lengths = [t["end"] - t["start"] for t in turns]
     groups = sorted(clusters.values(), key=lambda g: -sum(lengths[i] for i in g))[:8]
     labels = {i: k for k, g in enumerate(groups) for i in g}
@@ -91,7 +117,14 @@ def reconcile(turns: list[dict], vectors: np.ndarray, strong: list[int]) -> None
         t["speaker"] = ids.setdefault(labels[i], len(ids) + 1)
 
 
-def match_roles(original: np.ndarray, turns: list[dict], encoder: SpeakerEncoder) -> None:
+def match_roles(
+    original: np.ndarray,
+    turns: list[dict],
+    encoder: SpeakerEncoder,
+    *,
+    dialogue=False,
+    source16=None,
+) -> None:
     strong = []
     vectors = []
     for i, t in enumerate(turns):
@@ -100,13 +133,22 @@ def match_roles(original: np.ndarray, turns: list[dict], encoder: SpeakerEncoder
         # only caught an isolated syllable. Enrollment stays solo-only.
         if b - a < 0.6 * (t["end"] - t["start"]):
             a, b = t["start"], t["end"]
-        clip = t["_audio"] if t.get("separated") else original[round(a * RATE) : round(b * RATE)]
-        if len(clip) < 0.1 * RATE or np.max(abs(clip)) < 1e-5:
+        if source16 is not None and not t.get("separated"):
+            # Crop on the encoder timebase; avoid resampling short references twice.
+            speech = source16[round(a * 16000) : round(b * 16000)]
+        else:
+            clip = (
+                t["_audio"] if t.get("separated") else original[round(a * RATE) : round(b * RATE)]
+            )
+            if not len(clip):
+                return
+            speech = resample(clip, RATE, 16000)
+        if len(speech) < 1600 or np.max(abs(speech)) < 1e-5:
             return
-        vectors.append(encoder.embed(resample(clip, RATE, 16000)))
+        vectors.append(encoder.embed(speech))
         if "_solo" in t:
             left, right = t["_solo"]
             if right - left >= 1.45 and right - left >= 0.6 * (t["end"] - t["start"]):
                 strong.append(i)
     if strong:
-        reconcile(turns, np.stack(vectors), strong)
+        reconcile(turns, np.stack(vectors), strong, dialogue=dialogue)

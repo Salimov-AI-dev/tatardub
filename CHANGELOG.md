@@ -1,5 +1,11 @@
 # Changelog
 
+## Anadil character voices — 2026-12-21
+
+- Prefer Anadil with per-role Seed-VC in Studio. Keep direct Anadil and existing translations.
+- Match sparse replies on the encoder timebase, retry outlier durations and align pauses and timing.
+- Show timing offsets and conversion fallbacks. Retry transient Windows progress file locks.
+
 ## Conversational pacing — 2026-12-19
 
 - Accept two-minute clips in Studio and the activity model.
