@@ -1,5 +1,11 @@
 # Changelog
 
+## Checked dialogue in Anadil — 2026-12-21
+
+- Verify Russian words with Qwen3-ASR and Parakeet, including a second acoustic reading for uncertain overlapping speech.
+- Translate with nearby dialogue and retry malformed or suspicious text. Track the optional pinned Hy-MT3 30B download.
+- Check Anadil pronunciation with a Tatar recognizer and preserve the original take when conversion damages diction or pitch variation.
+
 ## Anadil character voices — 2026-12-21
 
 - Prefer Anadil with per-role Seed-VC in Studio. Keep direct Anadil and existing translations.

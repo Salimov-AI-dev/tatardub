@@ -8,16 +8,25 @@ from fetch import verify
 MODELS = json.loads(Path(__file__).with_name("express_models.json").read_text())
 
 
+def tracked_models():
+    from fetch_dialogue import ASSET, MODEL
+
+    if MODEL.is_file() or partials(MODEL)[1].exists():
+        return {**MODELS, "hy30": [ASSET]}
+    return MODELS
+
+
 def ready(key):
     return all(
-        local_path(a).is_file() and local_path(a).stat().st_size == a["size"] for a in MODELS[key]
+        local_path(a).is_file() and local_path(a).stat().st_size == a["size"]
+        for a in tracked_models()[key]
     )
 
 
 def progress():
     rows = []
     latest = 0
-    for key, assets in MODELS.items():
+    for key, assets in tracked_models().items():
         total = sum(a["size"] for a in assets)
         done = 0
         for a in assets:

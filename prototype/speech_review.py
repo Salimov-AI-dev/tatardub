@@ -21,15 +21,17 @@ def playback_match(expected, heard):
     pattern = "[а-яёәөүҗңһ0-9]+"
     target = re.findall(pattern, expected.lower())
     words = re.findall(pattern, heard.lower())
-    if len(words) < len(target):
+    if len(words) != len(target):
         alignment = SequenceMatcher(None, target, words, autojunk=False)
-        for tag, i, j, _, _ in alignment.get_opcodes():
+        for tag, i, j, a, b in alignment.get_opcodes():
             if tag == "delete":
                 score -= min(0.45, 0.23 * (j - i))
+            elif tag == "insert":
+                score -= min(0.45, 0.20 * (b - a))
     return max(0.0, score)
 
 
-def recognize_batch(key, clips):
+def recognize_batch(key, clips, *, retry_empty=False):
     import sherpa_onnx
 
     folder = root(key)
@@ -55,16 +57,18 @@ def recognize_batch(key, clips):
         )
     texts = []
     for clip in clips:
-        stream = model.create_stream()
-        stream.accept_waveform(16000, np.pad(clip, 1600))
-        model.decode_stream(stream)
-        text = stream.result.text.split("<asr_text>")[-1].strip()
-        texts.append(
-            text
-            if re.search("[А-Яа-яЁё]", text)
-            and not re.search(r"<|субтитр|(.{3,})\1{3}", text, re.I)
-            else ""
-        )
+        text = ""
+        for padding in (1600, 4800) if retry_empty and len(clip) >= 16000 else (1600,):
+            stream = model.create_stream()
+            stream.accept_waveform(16000, np.pad(clip, padding))
+            model.decode_stream(stream)
+            value = stream.result.text.split("<asr_text>")[-1].strip()
+            if re.search("[А-Яа-яЁё]", value) and not re.search(
+                r"<|субтитр|(.{3,})\1{3}", value, re.I
+            ):
+                text = value
+                break
+        texts.append(text)
     return texts
 
 
@@ -104,6 +108,143 @@ def redundant_prefix(prev, cur, other):
     return normalized(cur["ru"]) == expected and normalized(other) == expected
 
 
+def unsupported_gap(t, qwen, para, scores):
+    """Retrying without VAD can turn music into a plausible line of subtitles."""
+    if (
+        t.get("separated")
+        or "_solo" in t
+        or not len(scores)
+        or not t.get("words")
+        or not all(w.get("recovered") for w in t["words"])
+    ):
+        return False
+    if any(similarity(t["ru"], hyp) >= 0.45 for hyp in (qwen, para)):
+        return False
+    if qwen and para or (t["ru"].endswith(("!", "?")) and (qwen or para)):
+        return False
+    start = min(len(scores) - 1, max(0, round(t["start"] / 0.48) - 1))
+    end = max(start + 1, round(t["end"] / 0.48))
+    return bool(np.max(np.asarray(scores)[start:end, :4]) < 0.20)
+
+
+def overlap_consensus(t, alternate, qwen, para):
+    """Reject alternate readings that add words or drift away from the isolated voice."""
+    if not alternate or not qwen or not para or len(alternate) != len(t["words"]):
+        return None
+    original = t["ru"]
+    text = " ".join(w["text"] for w in alternate)
+    protected = r"\d+|\b(?:нет|да|не|ни|без|никто|никогда|ничего|нельзя)\b"
+    if re.findall(protected, text.lower()) != re.findall(protected, original.lower()):
+        return None
+    if similarity(original, text) < 0.62 or min(w["probability"] for w in alternate) < 0.52:
+        return None
+    gains = [similarity(text, hyp) - similarity(original, hyp) for hyp in (qwen, para)]
+    if (
+        min(gains) < 0.035
+        or sum(gains) < 0.18
+        or max(similarity(text, hyp) for hyp in (qwen, para)) < 0.9
+    ):
+        return None
+    if original.endswith(("!", "?")):
+        text = text.rstrip(".!?") + original[-1]
+    t.update(words=alternate, asr_edit="overlap")
+    return text
+
+
+def reconcile(t, qwen, para):
+    """Keep the original word boundaries. Never append a peer's extra text."""
+    words = t.get("words", [])
+    source = [normalized(w["text"]) for w in words]
+    if not all(source) or "".join(source) != normalized(t["ru"]):
+        return t["ru"]
+    # Only accept a single, localized edit with two matching independent witnesses.
+    peers = [[normalized(w) for w in hyp.split() if normalized(w)] for hyp in (qwen, para)]
+    if not all(peers):
+        return t["ru"]
+    if peers[0] != peers[1]:
+        # Other spelling errors elsewhere in the utterance should not veto
+        # unanimous evidence against one low-confidence interior token.
+        options = []
+        for k in range(1, len(words) - 1):
+            if words[k].get("probability", 1) >= 0.50 or len(source[k]) < 3:
+                continue
+            shortened = source[:k] + source[k + 1 :]
+            if all(
+                source[k] not in normalized(hyp)
+                and similarity("".join(shortened), hyp) >= 0.75
+                and similarity("".join(shortened), hyp) > similarity(t["ru"], hyp) + 0.04
+                for hyp in (qwen, para)
+            ):
+                options.append(shortened)
+        if len(options) != 1:
+            return t["ru"]
+        peers[0] = options[0]
+    changes = [
+        op
+        for op in SequenceMatcher(None, source, peers[0], autojunk=False).get_opcodes()
+        if op[0] != "equal"
+    ]
+    if len(changes) != 1:
+        return t["ru"]
+    tag, i, j, a, b = changes[0]
+    if j - i != 1 or b - a > 1 or len(source) < 2:
+        return t["ru"]
+    w = words[i]
+    token = source[i]
+    replacement = peers[0][a] if tag == "replace" else ""
+    protected = {
+        "не",
+        "нет",
+        "ни",
+        "да",
+        "без",
+        "никто",
+        "ничего",
+        "нельзя",
+        "никогда",
+        "нечего",
+        "нигде",
+        "никак",
+        "ничей",
+        "нисколько",
+        "нибудь",
+    }
+    if (
+        token in protected
+        or replacement in protected
+        or re.search(r"\d", token + replacement)
+        or source.count(token) > 1
+        or (i and w["text"][:1].isupper())
+        or not re.fullmatch(r"[а-яёА-ЯЁ]+[.,!?…]*", w["text"])
+    ):
+        return t["ru"]
+    weak = w.get("recovered") or w.get("probability", 1) < 0.65
+    if tag == "delete":
+        internal = 0 < i < len(source) - 1
+        if not weak and (not internal or w.get("probability", 1) >= 0.9):
+            return t["ru"]
+        if not internal and (
+            len(source) < 3 or not w.get("recovered") and w.get("probability", 1) >= 0.35
+        ):
+            return t["ru"]
+    elif (
+        not weak or not re.fullmatch("[а-я]+", replacement) or similarity(token, replacement) < 0.5
+    ):
+        return t["ru"]
+    revised = [dict(word) for word in words]
+    if tag == "delete":
+        revised.pop(i)
+        if i == len(revised) and w["text"].endswith((".", "?", "!", "…")):
+            revised[-1]["text"] = revised[-1]["text"].rstrip(",.") + w["text"][-1]
+    else:
+        if w["text"][0].isupper():
+            replacement = replacement.capitalize()
+        revised[i]["text"] = re.sub("[а-яёА-ЯЁ]+", replacement, w["text"])
+    t["words"] = revised
+    t["asr_edit"] = tag
+    return " ".join(w["text"] for w in revised)
+
+
 def unsupported_word(t, primary, second, scores):
     if (
         primary
@@ -121,27 +262,33 @@ def unsupported_word(t, primary, second, scores):
     return bool(max(scores[index][:4]) < 0.35)
 
 
-def analyze_lines(original, turns, report, stage, scores=()):
+def analyze_lines(original, turns, report, stage, scores=(), *, source16=None):
     from expressive import contour, emotion_model
     import torch
 
     torch.set_num_threads(4)
+    checked = report.get("voice_mode") in {"anadil", "anadil_plus"}
     clips = []
     for t in turns:
         wave = t.get("_audio")
+        if wave is None and source16 is not None:
+            clips.append(source16[round(t["start"] * 16000) : round(t["end"] * 16000)])
+            continue
         if wave is None:
             wave = original[round(t["start"] * RATE) : round(t["end"] * RATE)]
-        t["prosody"] = contour(wave)
+        if not checked:
+            t["prosody"] = contour(wave)
         clips.append(resample(wave, RATE, 16000))
+    alternatives = [t.pop("_alternate", []) for t in turns]
     report["review_models"] = []
     stage("second_asr", 60)
     if ready("qwen") and ready("parakeet"):
-        primary = recognize_batch("qwen", clips)
+        primary = recognize_batch("qwen", clips, retry_empty=checked)
         ids = [
             i
             for i, t in enumerate(turns)
             if (primary[i] and normalized(t["ru"]) != normalized(primary[i]))
-            or (not primary[i] and t["end"] - t["start"] <= 0.85)
+            or (not primary[i] and (checked or t["end"] - t["start"] <= 0.85))
         ]
         extra = recognize_batch("parakeet", [clips[i] for i in ids]) if ids else []
         report["review_models"].append("Qwen3-ASR 1.7B")
@@ -151,22 +298,53 @@ def analyze_lines(original, turns, report, stage, scores=()):
         unsupported = []
         for i, other in zip(ids, extra, strict=True):
             t = turns[i]
-            if unsupported_word(t, primary[i], other, scores):
+            if unsupported_word(t, primary[i], other, scores) or (
+                checked and unsupported_gap(t, primary[i], other, scores)
+            ):
                 unsupported.append(i)
                 continue
-            text = choose_ru(t["ru"], primary[i], other)
+            text = (
+                (
+                    overlap_consensus(t, alternatives[i], primary[i], other)
+                    or reconcile(t, primary[i], other)
+                )
+                if checked
+                else choose_ru(t["ru"], primary[i], other)
+            )
+            # A word timestamp can be placed in the preceding silence.
+            # Move only an existing token when both peers hear it on this turn.
+            if checked and i and text == t["ru"]:
+                prev = turns[i - 1]
+                joined = prev["ru"] + " " + t["ru"]
+                if normalized(primary[i]) == normalized(joined) and redundant_prefix(
+                    prev, dict(t, initial_ru=t["ru"], ru=joined), other
+                ):
+                    text = joined
+                    first = t["words"][0]
+                    pivot = round(first["start"] + 0.35 * (first["end"] - first["start"]), 4)
+                    t["words"] = [
+                        dict(text=prev["ru"], start=first["start"], end=pivot, reattached=True),
+                        dict(first, start=pivot),
+                        *t["words"][1:],
+                    ]
+                    t["asr_edit"] = "reattach"
             if text != t["ru"]:
                 t["initial_ru"] = t["ru"]
                 t["ru"] = text
                 if i > 0 and redundant_prefix(turns[i - 1], t, other):
                     redundant.append(i - 1)
         report["unsupported_words"] = [
-            dict(start=turns[i]["start"], end=turns[i]["end"]) for i in unsupported
+            dict(start=turns[i]["start"], end=turns[i]["end"], ru=turns[i]["ru"])
+            for i in unsupported
+            if i not in redundant
         ]
         for i in sorted(set(redundant + unsupported), reverse=True):
             turns.pop(i)
             clips.pop(i)
         report["reconciled_prefixes"] = len(redundant)
+    if checked:
+        report["corrected_lines"] = sum("initial_ru" in t for t in turns)
+        return
     stage("emotion", 62)
     if ready("emotion"):
         predict = emotion_model()

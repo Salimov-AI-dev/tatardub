@@ -69,6 +69,24 @@ def load_translator(folder: Path, report: dict):
     from tatardub_lab.hy_mt import HyMT
     from fetch_trial import FILES as assets, local_path
 
+    if report.get("voice_mode") in {"anadil_plus", "anadil"}:
+        from fetch_dialogue import ASSET, MODEL, installed
+
+        if installed():
+            # The MoE weights exceed the whole VRAM budget on the studio machine.
+            # Use a memory mapped CPU model. Release it before loading TTS.
+            try:
+                model = HyMT(folder, MODEL, ASSET["digest"])
+            except (ValueError, RuntimeError, TimeoutError, OSError) as exc:
+                report["large_translation_fallback"] = type(exc).__name__
+            else:
+                report.update(
+                    translator="Hy-MT3-30B-A3B",
+                    translation_device="cpu",
+                    translation_quantization="Q3_K_M",
+                )
+                return model
+    report["translator"] = "Hy-MT3-7B"
     asset = assets[0]
     args = (folder, local_path(asset), asset["digest"])
     layers = min(24, max(0, (memory_mib() - 950) // 174))

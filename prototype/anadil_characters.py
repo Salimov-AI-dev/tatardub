@@ -10,18 +10,79 @@ def target_length(t, room):
     return min(room, max(round(0.18 * RATE), round((t["end"] - t["start"]) * RATE)))
 
 
-def choose_take(model, ref, text, seed, wave, t, room):
+def review(reader, text, wave):
+    from speech_review import playback_match
+
+    if reader is None:
+        return {}
+    heard = reader.read(wave)
+    return dict(heard_tt=heard, speech_match=round(playback_match(text, heard), 3))
+
+
+def pitch_span(wave):
+    """Robust voiced pitch range in semitones, ignoring quiet/unvoiced spans."""
+    import parselmouth as pm
+
+    if len(wave) < 0.35 * RATE:
+        return None
+    pitch = pm.Sound(wave, sampling_frequency=RATE).to_pitch(
+        0.01, pitch_floor=75, pitch_ceiling=600
+    )
+    hz = pitch.selected_array["frequency"]
+    voiced = hz[hz > 0]
+    if len(voiced) < 20:
+        return None
+    low, high = np.percentile(voiced, [15, 85])
+    return round(float(12 * np.log2(high / low)), 2)
+
+
+def choose_take(model, ref, text, seed, wave, t, room, reader=None):
     target = target_length(t, room)
     t["attempts"] = 1
-    if 0.82 * target <= len(wave) <= max(target * 1.23, room) or t.get("source_pause_s"):
+    first = review(reader, text, wave)
+    t.update(first)
+    span = pitch_span(wave) if reader else None
+    flat = span is not None and span < 1.1 and len(wave) > 0.6 * RATE
+    timing = 0.82 * target <= len(wave) <= max(target * 1.23, room)
+    if t.get("source_pause_s") or (timing and first.get("speech_match", 1) >= 0.80 and not flat):
         return wave
     try:
         retry = trim_padding(model.speak(text, ref, seed + 3))
-    except ValueError:
-        t["synthesis_retry"] = True
+    except (ValueError, RuntimeError) as exc:
+        t["synthesis_retry"] = type(exc).__name__
         return wave
     t["attempts"] = 2
-    return min([wave, retry], key=lambda x: abs(np.log(len(x) / target)))
+    second = review(reader, text, retry)
+
+    def score(audio, metrics, spread):
+        speed = max(0, len(audio) / room - 1.10)
+        penalty = 0.18 * abs(np.log(len(audio) / target)) + 0.55 * speed
+        if spread is not None and spread < 1.1 and len(audio) > 0.6 * RATE:
+            penalty += 0.12
+        return metrics.get("speech_match", 1) - penalty
+
+    if score(retry, second, pitch_span(retry) if reader else None) > score(wave, first, span):
+        t.update(second, selected_take=2)
+        return retry
+    return wave
+
+
+def conversion_issue(wave, candidate, t, metrics):
+    if (
+        not np.isfinite(candidate).all()
+        or len(candidate) < 0.9 * len(wave)
+        or np.std(candidate) < 0.0001
+    ):
+        return "invalid_audio"
+    before, after = pitch_span(wave), pitch_span(candidate)
+    t.update(direct_pitch_span=before, converted_pitch_span=after)
+    if metrics:
+        t.update(direct_match=t["speech_match"], converted_match=metrics["speech_match"])
+        if metrics["speech_match"] + 0.12 < t["speech_match"]:
+            return "diction"
+    if before is not None and 3 <= before <= 11 and (after is None or after < 0.38 * before):
+        return "flat_pitch"
+    return None
 
 
 def add_pause(wave, source, missing):
@@ -72,7 +133,7 @@ def align(wave, source, t, room):
     if len(wave) > goal:
         result, tempo = fit(wave, goal)
     elif len(wave) < target - 0.055 * RATE:
-        tempo = max(0.75, len(wave) / target)
+        tempo = max(0.80, len(wave) / target)
         data = invoke(
             [
                 "-f",
@@ -108,7 +169,7 @@ def align(wave, source, t, room):
     return result
 
 
-def character_audio(original, roles, turns, audio, duration, report, stage):
+def character_audio(original, roles, turns, audio, duration, report, stage, reader=None):
     from seed_voice import SeedVoice
 
     stage("transfer", 88)
@@ -123,10 +184,17 @@ def character_audio(original, roles, turns, audio, duration, report, stage):
             source = np.empty(0, dtype="f")
         try:
             candidate = engine.convert(wave, prompts[role], steps=20, seed=1729 + role)
-            if len(candidate) < 0.9 * len(wave) or np.std(candidate) < 0.0001:
-                raise ValueError("Invalid converted voice")
-            wave = candidate
-            t["voice_model"] = "Anadil + Seed-VC v2"
+            metrics = (
+                review(reader, t.get("spoken_tt", ""), candidate)
+                if np.isfinite(candidate).all() and len(candidate)
+                else {}
+            )
+            issue = conversion_issue(wave, candidate, t, metrics)
+            if issue:
+                t["conversion_fallback"] = issue
+            else:
+                wave = candidate
+                t.update(metrics, voice_model="Anadil + Seed-VC v2")
         except (ValueError, RuntimeError) as exc:
             t["conversion_fallback"] = type(exc).__name__
         output.append(align(wave, source, t, capacity(turns, i, duration)))

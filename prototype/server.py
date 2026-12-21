@@ -131,10 +131,10 @@ def model_progress():
 
 @app.get("/api/config")
 def config():
-    from fetch_express import MODELS, ready
+    from fetch_express import ready, tracked_models
 
     return {
-        "pending_models": [name for name in MODELS if not ready(name)],
+        "pending_models": [name for name in tracked_models() if not ready(name)],
         "sample": SAMPLE.is_file(),
         "busy": LOCK.locked(),
         "voice_modes": voice_modes(),

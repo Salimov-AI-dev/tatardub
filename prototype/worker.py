@@ -142,12 +142,16 @@ def transcribe(
             "min_speech_duration_ms": 150,
         },
     )
-    words = [
-        (w.start, w.end, w.word)
-        for s in segments
-        if plausible_segment(s.text)
-        for w in s.words or []
-    ]
+    words = []
+    evidence = {}
+    for segment in segments:
+        if not plausible_segment(segment.text):
+            continue
+        for w in segment.words or []:
+            words.append((w.start, w.end, w.word))
+            evidence[(max(0, w.start), min(duration, w.end), w.word.strip())] = dict(
+                probability=round(float(w.probability), 3)
+            )
     # VAD may discard an entire shout as a non-speech sound. Retry conspicuous
     # gaps on the original mix with context, retaining only confident words.
     from scene_audio import windows, split_calls, detect_events
@@ -204,6 +208,9 @@ def transcribe(
                                 for x, y, _ in retry
                             ):
                                 found.append((start, end, w.word))
+                                evidence[(start, end, w.word.strip())] = dict(
+                                    probability=round(float(w.probability), 3), recovered=True
+                                )
                 if found:
                     retry.extend(found)
                     break
@@ -222,6 +229,9 @@ def transcribe(
         if words and words[0][2].strip().startswith("МУЗЫКА"):
             words = words[1:]
     turns = group_words(words, duration) if words or not stage else []
+    for t in turns:
+        for word in t["words"]:
+            word.update(evidence[(word["start"], word["end"], word["text"])])
     if report is not None:
         turns, calls = split_calls(turns, model, wave)
         report["recovered_words"] = len(retry)
@@ -314,6 +324,10 @@ def translate_hy(turns: list[dict], folder: Path, stage: Callable, report: dict)
             from dialogue import translate_scene
 
             return translate_scene(translator, turns, report["duration"], stage)
+        if report.get("voice_mode") in {"anadil_plus", "anadil"}:
+            from checked_translation import translate_dialogue
+
+            return translate_dialogue(translator, turns, stage)
         for i, t in enumerate(turns, 1):
             row = translator.translate_turn(t["ru"])
             t.update(raw_tt=row["raw"], tt=row["text"], warnings=row["warnings"], edits=[])
@@ -374,6 +388,12 @@ def direct_speech(
         model = Anadil()
         report["tts_fallback"] = "cuda initialization"
     report["tts_device"] = model.device
+    from speech_review import TatarReader, ready
+
+    reader = TatarReader() if ready("tt") else None
+    if reader:
+        report.setdefault("review_models", []).append("Whisper large-v3 TT")
+    report["anadil_steps"] = 16
     prompts = {k: model.reference(p.audio) for k, p in roles.items()}
     audio = []
     for i, t in enumerate(turns):
@@ -393,6 +413,7 @@ def direct_speech(
                     trial.update(pause_after=left + "!", pause_s=pause)
                     t["source_pause_s"] = pause
         while True:
+            model.steps = report["anadil_steps"]
             try:
                 try:
                     raw = synthesize(model, ref, trial, seed, "pause_after" in trial)
@@ -414,8 +435,9 @@ def direct_speech(
             report["tts_device"] = "cpu"
         wave = trim_padding(raw)
         room = capacity(turns, i, duration)
+        if enhanced or reader:
+            wave = choose_take(model, ref, text, seed, wave, t, room, reader)
         if enhanced:
-            wave = choose_take(model, ref, text, seed, wave, t, room)
             fitted, speed = wave, 1.0
         else:
             fitted, speed = fit(wave, room)
@@ -436,7 +458,7 @@ def direct_speech(
         gc.collect()
         if torch.cuda.is_available():
             torch.cuda.empty_cache()
-        return character_audio(original, roles, turns, audio, duration, report, stage)
+        return character_audio(original, roles, turns, audio, duration, report, stage, reader)
     return audio
 
 
@@ -571,13 +593,13 @@ def render(
     turns = recognize(
         resample(original, RATE, 16000), duration, resample(mix, RATE, 16000), report, stage
     )
-    if turns and report["voice_mode"] == "voxtream":
+    if turns and report["voice_mode"] in {"voxtream", "anadil", "anadil_plus"}:
         from speech_review import analyze_lines
 
         from scene_audio import scene_scores
 
         scores = scene_scores(resample(mix, RATE, 16000))
-        analyze_lines(original, turns, report, stage, scores)
+        analyze_lines(original, turns, report, stage, scores, source16=source16)
     roles = None
     if turns and "speaker" in turns[0]:
         from polyphony import enroll
@@ -602,10 +624,7 @@ def render(
         "mdx-voc-ft",
         "tiger-dnr",
     }:
-        from scene_audio import ambient_mix, scene_scores
-
-        if report["voice_mode"] == "anadil_plus":
-            scores = scene_scores(resample(mix, RATE, 16000))
+        from scene_audio import ambient_mix
 
         ambient_mix(
             bed, decode(path, report["track"], duration, 2, rate=MIX_RATE), turns, scores, report

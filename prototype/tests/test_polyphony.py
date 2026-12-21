@@ -94,7 +94,7 @@ def test_three_speakers_from_unrecognized_mix(monkeypatch):
     monkeypatch.setattr(poly, "checked", lambda index: index)
     monkeypatch.setattr(poly, "session", lambda path: path)
 
-    def split(model, x, mask, people, offset, centers, encoder, net):
+    def split(model, x, mask, people, offset, centers, encoder, net, review=False):
         assert net == 4 and people == [0, 3, 7]
         return [
             dict(speaker=k + 1, start=0.5, end=2.5, ru="Да!", separated=True, _audio=np.ones(RATE))

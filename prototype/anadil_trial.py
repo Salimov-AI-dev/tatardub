@@ -69,6 +69,7 @@ class Anadil:
         self.model.eval()
         self.tokenizer = tokenizer
         self.device = "cpu"
+        self.steps = PARAMETERS["inference_timesteps"]
         if gpu and torch.cuda.is_available():
             self.offload()
 
@@ -117,7 +118,7 @@ class Anadil:
             raise ValueError("Tokenizer changed the Tatar spelling")
         self.torch.manual_seed(seed)
         wav, _, features = self.model.generate_with_prompt_cache(
-            target_text=text, prompt_cache=ref, **PARAMETERS
+            target_text=text, prompt_cache=ref, **{**PARAMETERS, "inference_timesteps": self.steps}
         )
         samples = wav.squeeze(0).numpy()
         if (

@@ -24,7 +24,7 @@ import {
 import "./style.css";
 
 type ModelProgress = {age: number | null; models: {key:string;done:number;total:number;ready:boolean}[]};
-const modelNames: Record<string,string> = {tt:"Whisper · татарская речь",emotion:"Wav2Vec2 · эмоции",qwen:"Qwen3-ASR · русская речь",parakeet:"Parakeet · сверка слов"};
+const modelNames: Record<string,string> = {hy30:"Hy-MT3 · 30B · перевод",tt:"Whisper · татарская речь",emotion:"Wav2Vec2 · эмоции",qwen:"Qwen3-ASR · русская речь",parakeet:"Parakeet · сверка слов"};
 const gb = (n:number) => (n/1e9).toLocaleString("ru-RU",{minimumFractionDigits:2,maximumFractionDigits:2});
 function ModelPanel({data}:{data:ModelProgress}) {
   const done=data.models.reduce((s,m)=>s+m.done,0);
@@ -65,6 +65,7 @@ type Line = {
   speaker?: number;
   start: number;
   ru: string;
+  initial_ru?: string;
   tt?: string;
   timing_warning?: boolean;
   sync_error_ms?: number;
@@ -84,6 +85,10 @@ type Progress = {
   diarization?: string;
   overlap_regions?: { start: number; end: number; tracks: number; status: string }[];
   asr_model?: string;
+  review_models?: string[];
+  unsupported_words?: {start:number;end:number}[];
+  translator?: string;
+  large_translation_fallback?: string;
   asr_device?: string;
   translation_device?: string;
   tts_device?: string;
@@ -158,7 +163,10 @@ function Devices({job}: {job: Progress}) {
     )}
     {!!mixed?.length && <small>Нет чистого образца для голосов · {[...new Set(mixed)].join(", ")}</small>}
     <small>Распознавание · {job.asr_model?.replace("faster-whisper-", "Whisper ")} · {device(job.asr_device)}</small>
-    {job.translation_device && <small>Перевод · {device(job.translation_device)}</small>}
+    {!!job.review_models?.length && <small>Проверка речи · {job.review_models.join(" · ")}</small>}
+    {!!job.unsupported_words?.length && <small>Исключено неподтверждённых фрагментов · {job.unsupported_words.length}</small>}
+    {job.translation_device && <small>Перевод · {job.translator} · {device(job.translation_device)}</small>}
+    {job.large_translation_fallback && <small>Не удалось запустить 30B. Использована резервная модель 7B.</small>}
     {job.tts_device && <small>Озвучка · {device(job.tts_device)}</small>}
     {!!job.original_events?.length && <small>Сохранено фрагментов без слов — {job.original_events.length}</small>}
   </div>;
@@ -648,9 +656,10 @@ function App() {
                   </select>
                 </label>
                 <small>
-                  {mode === "voxtream" && pending.length > 0 && <strong>До завершения загрузки часть проверок недоступна. </strong>}
+                  {(mode === "anadil" || mode === "anadil_plus") && pending.includes("hy30") && <strong>Пока скачивается 30B, доступен перевод 7B. </strong>}
+                  {mode === "voxtream" && pending.some(k => k !== "hy30") && <strong>До завершения загрузки часть проверок недоступна. </strong>}
                   {mode === "voxtream" ? "Hy-MT3 учитывает соседние реплики. VoXtream3 использует голоса персонажей, ритм и интонацию оригинала. Для каждого героя желательно 6–10 секунд речи без других голосов."
-                    : mode === "anadil_plus" ? "Anadil озвучивает перевод Hy-MT3. Seed-VC переносит тембр каждого героя. Длина фраз и паузы подстраиваются под исходную речь."
+                    : mode === "anadil_plus" ? "Hy-MT3 учитывает соседние реплики. Студия сверяет русские слова и проверяет татарскую речь до и после переноса тембра каждого героя."
                     : mode === "anadil" ? "Hy-MT3 переводит реплики. Anadil озвучивает их по образцу голоса каждого персонажа."
                     : mode === "seed" ? "Hy-MT3 переводит реплики. Seed-VC переносит тембр персонажа на речь Silero."
                     : mode === "profile" ? "NLLB и OpenVoice с автоматическим подбором голоса Silero для каждой роли."
@@ -761,6 +770,7 @@ function App() {
                 <span>
                   <small>{t.separated && "Одновременно · "}{t.ru}</small>
                   <b lang="tt">{t.tt}</b>
+                  {t.initial_ru && <small>До проверки · {t.initial_ru}</small>}
                   {t.emotion && <small>{feelings[t.emotion]} · оценка по оригиналу</small>}
                   {(t.attempts ?? 0) > 1 && <small>Попыток синтеза · {t.attempts}</small>}
                   {t.speech_match !== undefined && t.speech_match < 0.78 && <em>Повторное распознавание расходится с текстом · {t.heard_tt || "слова не распознаны"}</em>}
@@ -770,7 +780,7 @@ function App() {
                       {Math.round(t.hold.applied * 1000)} мс
                     </small>
                   )}
-                  {t.conversion_fallback && <em>Сохранён прямой голос Anadil</em>}
+                  {t.conversion_fallback && <em>Сохранён прямой голос Anadil{t.conversion_fallback === "flat_pitch" ? " · после переноса потерялась интонация" : t.conversion_fallback === "diction" ? " · слова распознаются точнее" : ""}</em>}
                   {t.sync_error_ms !== undefined && Math.abs(t.sync_error_ms)>250 && <em>Конец фразы {t.sync_error_ms<0?"раньше":"позже"} на {Math.abs(t.sync_error_ms)} мс</em>}
                   {t.timing_warning && <em>Быстрая речь</em>}
                 </span>

@@ -106,7 +106,36 @@ def assignment(stems, people, mask, centers, encoder):
     return [(int(i), people[j]) for i, j in zip(rows, cols, strict=True)]
 
 
-def separated_lines(model, segment, mask, people, offset, centers, encoder, net):
+def overlap_reading(model, w, mix, start, end):
+    """Use a little of the pre-SepFormer signal for consonants lost in separation."""
+    gain = min(0.25, 0.20 * np.std(w) / max(1e-6, np.std(mix)))
+    # Only for ASR. Never include a second speaker in the voice reference.
+    audio = np.pad(w + gain * mix, 3200)
+    segments, _ = model.transcribe(
+        audio,
+        language="ru",
+        beam_size=5,
+        temperature=0.0,
+        condition_on_previous_text=False,
+        word_timestamps=True,
+        vad_filter=False,
+    )
+    return [
+        dict(
+            text=word.word.strip(),
+            start=max(start, start + word.start - 0.2),
+            end=min(end, start + word.end - 0.2),
+            probability=round(float(word.probability), 3),
+        )
+        for s in segments
+        if s.avg_logprob > -0.5 and s.no_speech_prob < 0.6
+        for word in s.words or []
+        if word.word.strip()
+        and max(start, start + word.start - 0.2) < min(end, start + word.end - 0.2)
+    ]
+
+
+def separated_lines(model, segment, mask, people, offset, centers, encoder, net, review=False):
     stems = separate(segment, len(people), net)
     result = []
     for idx, k in assignment(stems, people, mask, centers, encoder):
@@ -137,6 +166,7 @@ def separated_lines(model, segment, mask, people, offset, centers, encoder, net)
                 start=start + word.start,
                 end=min((offset + b) / 100, start + word.end),
                 text=word.word.strip(),
+                probability=round(float(getattr(word, "probability", 1)), 3),
             )
             for s in segments
             if s.avg_logprob > -1.05
@@ -152,10 +182,15 @@ def separated_lines(model, segment, mask, people, offset, centers, encoder, net)
         too_fast = b - a < 120 and letters > 22 * (b - a) / 100
         if not letters or is_call(text) or too_fast:
             continue
+        end = (offset + b) / 100
+        alternate = []
+        if review and len(words) >= 3 and min(word["probability"] for word in words) < 0.80:
+            alternate = overlap_reading(model, w, segment[a * 160 : b * 160], start, end)
         result.append(
             dict(
                 start=start,
-                end=(offset + b) / 100,
+                end=end,
+                _alternate=alternate,
                 ru=text,
                 words=words,
                 speaker=k + 1,
@@ -309,12 +344,22 @@ def analyze(model, x, turns, report, stage):
         if count not in nets:
             nets[count] = session(checked(count + 1))
         lines = separated_lines(
-            model, x[a * 160 : b * 160], mask[a:b], people, a, centers, encoder, nets[count]
+            model,
+            x[a * 160 : b * 160],
+            mask[a:b],
+            people,
+            a,
+            centers,
+            encoder,
+            nets[count],
+            report.get("voice_mode") in {"anadil", "anadil_plus"},
         )
         if len(lines) != count:
             item["status"] = "uncertain"
             continue
         for line in lines:
+            if not line.get("_alternate"):
+                line.pop("_alternate", None)
             line["_region"] = a
         candidate = replace_interval(out, a / 100, b / 100, lines, mask)
         if any(

@@ -23,6 +23,12 @@ Google YAMNet via mydubber-org, llama.cpp with Vulkan and PyTorch 2.8.0
 with CUDA 12.6. See docs/LICENSES.md and prototype/fetch_gpu.py. The model
 and runtime binaries are downloaded separately and are not vendored.
 
+The optional Studio translator uses [Tencent Hy-MT3-30B-A3B](https://huggingface.co/tencent/Hy-MT3-30B-A3B)
+and the [Q3_K_M conversion](https://huggingface.co/mradermacher/Hy-MT3-30B-A3B-GGUF).
+The upstream model is marked Apache-2.0. The external conversion revision and
+SHA-256 are pinned in `prototype/fetch_dialogue.py`. Local evaluation only
+pending review of the full pipeline. No weights are distributed here.
+
 Offline quality trials use Tencent Hy-MT3-7B-GGUF (Apache-2.0), OpenBMB
 VoxCPM2 and VoxCPM (Apache-2.0) and the Anadilorg Tatar TTS adapter (MIT).
 See [model sources and restrictions](docs/LICENSES.md) and
