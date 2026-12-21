@@ -10,7 +10,7 @@ from speech_review import normalized, similarity
 
 
 CLAUSE = re.compile(
-    r"^(?:Но|Однако|Зато|Поэтому|Затем|Потом|Если|Когда|Хотя|Впрочем|Ну|И|А|Так|Ведь|Только)\b"
+    r"^(?:Но|Однако|Зато|Поэтому|Затем|Потом|Если|Когда|Хотя|Впрочем|Ну|И|А|Так|Ведь|Только|Я|Ты|Он|Она|Оно|Мы|Вы|Они|Это|Теперь|Здесь|Сейчас)\b"
 )
 
 
@@ -19,6 +19,49 @@ def split_long_turns(turns):
     result = []
     for turn in turns:
         words = turn.get("words", [])
+        # ASR may strand an unstressed preposition before a pause. It has no
+        # useful standalone translation. Keep every original word and time.
+        if result and words and not turn.get("separated"):
+            prev = result[-1]
+            if (
+                not prev.get("separated")
+                and prev.get("speaker") is not None
+                and prev["speaker"] == turn.get("speaker")
+                and len(prev.get("words", [])) == 1
+                and prev["ru"].casefold()
+                in {
+                    "в",
+                    "во",
+                    "у",
+                    "из",
+                    "к",
+                    "ко",
+                    "от",
+                    "по",
+                    "под",
+                    "на",
+                    "над",
+                    "для",
+                    "при",
+                    "без",
+                    "через",
+                    "с",
+                    "со",
+                }
+                and turn["ru"][:1].islower()
+                and 0 <= turn["start"] - prev["end"] <= 0.8
+                and "initial_ru" not in prev
+                and "initial_ru" not in turn
+            ):
+                result.pop()
+                turn = dict(
+                    turn,
+                    start=prev["start"],
+                    ru=prev["ru"] + " " + turn["ru"],
+                    words=prev["words"] + words,
+                    joined_preposition=True,
+                )
+                words = turn["words"]
         # Rejoin a dangling continuation created by Whisper's duration cap.
         # Only the tail of a split turn from the same activity channel qualifies.
         if result and words and not turn.get("separated"):
@@ -201,6 +244,37 @@ class RejectedTranslation(ValueError):
     """The provider ran successfully but all its previews failed validation."""
 
 
+def translate_fragments(translator, turns, i):
+    """Validate each source clause independently instead of trusting an
+    extra sentence in a rejected model response. Never keep half a line."""
+    ru = turns[i]["ru"]
+    words = ru.split()
+    cuts = []
+    for j in range(2, len(words) - 1):
+        left, right = words[j - 1], words[j]
+        if left.endswith((",", ";", ":", ".", "!", "?", "…")) or CLAUSE.match(right):
+            cuts.append(j)
+    if not cuts:
+        return None
+    cut = min(cuts, key=lambda j: abs(j - len(words) / 2))
+    parts = [" ".join(words[:cut]), " ".join(words[cut:])]
+    translations = []
+    for part in parts:
+        value = candidate(translator, TEMPLATE + part)
+        if reject(part, value) or copy_risk(turns, i, value):
+            return None
+        translations.append(value)
+    if normalized(translations[0]) == normalized(translations[1]) and normalized(
+        parts[0]
+    ) != normalized(parts[1]):
+        return None
+    tt = " ".join(translations)
+    # Both pieces now have an explicit source counterpart.
+    if reject(parts[0].rstrip(",;:") + ". " + parts[1], tt):
+        return None
+    return tt
+
+
 def translate_line(translator, turns, i):
     ru = turns[i]["ru"]
     if not ru.strip() or len(ru) > 500 or "<|" in ru:
@@ -241,6 +315,15 @@ def translate_line(translator, turns, i):
     if reserve is not None:
         return reserve
     turns[i].setdefault("translation_rejections", []).extend(edits)
+    if "extra_sentence_retry" in edits:
+        recovered = translate_fragments(translator, turns, i)
+        if recovered:
+            return dict(
+                tt=recovered,
+                raw_tt=recovered,
+                warnings=translation_warnings(ru, recovered),
+                edits=edits + ["verified_fragments"],
+            )
     raise RejectedTranslation(f"Не удалось получить пригодный для озвучки перевод реплики {i + 1}.")
 
 
@@ -299,7 +382,8 @@ def translate_dialogue(translator, turns, stage, *, backup=None):
                 raise
             pending.append(i)
         else:
-            compact_long_line(translator, turns, i)
+            if "verified_fragments" not in t["edits"]:
+                compact_long_line(translator, turns, i)
         stage("translate", 65 + round(8 * (i + 1) / len(turns)))
     if pending:
         # Keep only one llama.cpp process resident at a time.

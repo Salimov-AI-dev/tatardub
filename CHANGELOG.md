@@ -1,5 +1,10 @@
 # Changelog
 
+## Recover omitted sentence boundaries — 2026-12-22
+
+- Reattach isolated Russian prepositions within the same voice channel and recognize sentence starts before pronouns.
+- Validate independently translated clauses before falling back to another translator when a sentence count mismatch persists.
+
 ## Local Studio acceleration — 2026-12-22
 
 - Use DirectML for the Seed-VC estimator and vocoder, and CUDA FP32 for the Tatar Whisper encoder blocks with CPU fallback.

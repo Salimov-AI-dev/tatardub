@@ -124,6 +124,46 @@ def test_missing_asr_punctuation_is_not_an_extra_sentence():
     assert reject("Уже поздно Но мы успеем", "Инде соң. Без өлгерербез. Әйдә!")
 
 
+def test_stranded_preposition_and_missing_pronoun_boundary():
+    from checked_translation import split_long_turns
+
+    prefix = dict(row("На"), end=0.4)
+    t = dict(row("улице уже светло Мы идём домой"), start=1, end=7)
+    for k, w in enumerate(t["words"], 1):
+        w.update(start=k, end=k + 1)
+    turns = [prefix, t]
+    split_long_turns(turns)
+    assert [v["ru"] for v in turns] == ["На улице уже светло", "Мы идём домой"]
+    assert [(v["start"], v["end"]) for v in turns] == [(0, 4), (4, 7)]
+    assert not reject(t["ru"], "Урамда инде якты. Без өйгә кайтабыз.")
+    assert reject(t["ru"], "Урамда инде якты. Без өйгә кайтабыз. Килегез!")
+
+
+@pytest.mark.parametrize("changes", [dict(speaker=2), dict(separated=True), dict(start=2)])
+def test_never_join_preposition_across_speakers_overlap_or_long_gap(changes):
+    from checked_translation import split_long_turns
+
+    t = dict(row("берегу тихо."), start=1, end=3)
+    turns = [dict(row("На"), end=0.4), dict(t, **changes)]
+    split_long_turns(turns)
+    assert len(turns) == 2
+
+
+def test_recover_verified_fragments_only_when_both_pass():
+    source = row("Свет погас, стало темно.")
+
+    def model(last):
+        answers = iter(["Ут сүнде. Әйдә!"] * 3 + ["Ут сүнде,", last])
+        return SimpleNamespace(
+            complete=lambda _: {"choices": [{"message": {"content": next(answers)}}]}
+        )
+
+    item = translate_line(model("караңгы булды."), [source], 0)
+    assert item["tt"] == "Ут сүнде, караңгы булды." and "verified_fragments" in item["edits"]
+    with pytest.raises(ValueError):
+        translate_line(model("Караңгы булды. Әйдә!"), [source], 0)
+
+
 def test_split_preserves_words_times_speaker_and_clips_solo():
     from checked_translation import split_long_turns
 
