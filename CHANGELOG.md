@@ -1,5 +1,10 @@
 # Changelog
 
+## Dialogue boundary recovery — 2026-12-21
+
+- Recover missing sentence boundaries from ASR word timings and reconnect cut-off continuations on the same activity channel.
+- Retry rejected 30B translations with 7B after releasing the primary model. Keep rejection reasons in the job report.
+
 ## Checked dialogue in Anadil — 2026-12-21
 
 - Verify Russian words with Qwen3-ASR and Parakeet, including a second acoustic reading for uncertain overlapping speech.

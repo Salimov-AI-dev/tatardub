@@ -117,6 +117,79 @@ def test_copying_a_verb_or_neighbor_retries_without_context():
     assert not copy_risk([row("Вижу Марата.")], 0, "Марата.")
 
 
+def test_missing_asr_punctuation_is_not_an_extra_sentence():
+    assert not reject("Уже поздно Но мы успеем", "Инде соң. Ләкин без өлгерербез.")
+    assert not reject("Уже поздно. Мы успеем", "Инде соң. Без өлгерербез.")
+    assert reject("Уже поздно", "Инде соң. Без өлгерербез")
+    assert reject("Уже поздно Но мы успеем", "Инде соң. Без өлгерербез. Әйдә!")
+
+
+def test_split_preserves_words_times_speaker_and_clips_solo():
+    from checked_translation import split_long_turns
+
+    t = dict(row("Мы долго ждали Но поезд уехал"), end=6, _solo=(1, 5))
+    for k, w in enumerate(t["words"]):
+        w.update(start=k, end=k + 1)
+    turns = [t]
+    split_long_turns(turns)
+    assert [v["ru"] for v in turns] == ["Мы долго ждали", "Но поезд уехал"]
+    assert [(v["start"], v["end"], v["_solo"]) for v in turns] == [(0, 3, (1, 3)), (3, 6, (3, 5))]
+    assert all(v["speaker"] == 1 for v in turns)
+    overlapping = [dict(t, separated=True)]
+    split_long_turns(overlapping)
+    assert len(overlapping) == 1
+
+
+@pytest.mark.parametrize("speaker,expected", [(1, 2), (2, 3)])
+def test_join_continuation_across_duration_cap_only_for_same_speaker(speaker, expected):
+    from checked_translation import split_long_turns
+
+    t = dict(row("Он долго ждал Но потерял свой"), end=6)
+    for k, w in enumerate(t["words"]):
+        w.update(start=k, end=k + 1)
+    tail = dict(row("билет на поезд"), speaker=speaker, start=6, end=8)
+    turns = [t, tail]
+    split_long_turns(turns)
+    assert len(turns) == expected
+    assert " ".join(v["ru"] for v in turns) == t["ru"] + " " + tail["ru"]
+    assert turns[-1]["end"] == 8
+    assert not reject("Он ушёл Ну,", "Ул китте. Ярар,")
+
+
+def test_rejected_translation_only_retries_failed_line_after_release():
+    from checked_translation import translate_dialogue
+
+    events = []
+
+    class Model:
+        def __init__(self, answers):
+            self.answers = iter(answers)
+
+        def complete(self, payload):
+            events.append(payload["messages"][0]["content"].splitlines()[-1])
+            return {"choices": [{"message": {"content": next(self.answers)}}]}
+
+        def close(self):
+            events.append("closed")
+
+    rows = [row("Привет!"), row("До завтра!"), row("Спасибо!")]
+
+    def backup():
+        assert events[-1] == "closed"
+        return Model(["Иртәгәгә кадәр!"])
+
+    translate_dialogue(
+        Model(["Сәлам!", "[bad]", "[bad]", "[bad]", "Рәхмәт!"]),
+        rows,
+        lambda *x: None,
+        backup=backup,
+    )
+    assert [t["tt"] for t in rows] == ["Сәлам!", "Иртәгәгә кадәр!", "Рәхмәт!"]
+    assert rows[1]["translation_fallback"] == "Hy-MT3-7B"
+    assert events[-2:] == ["До завтра!", "closed"]
+    assert len(rows[1]["translation_rejections"]) == 3
+
+
 def test_invalid_translation_never_reaches_tts():
     stub = SimpleNamespace(
         complete=lambda _: {"choices": [{"message": {"content": "[Source Text]"}}]}

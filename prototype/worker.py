@@ -327,7 +327,11 @@ def translate_hy(turns: list[dict], folder: Path, stage: Callable, report: dict)
         if report.get("voice_mode") in {"anadil_plus", "anadil"}:
             from checked_translation import translate_dialogue
 
-            return translate_dialogue(translator, turns, stage)
+            def load_backup():
+                return load_translator(folder, {})
+
+            backup = load_backup if report["translator"] == "Hy-MT3-30B-A3B" else None
+            return translate_dialogue(translator, turns, stage, backup=backup)
         for i, t in enumerate(turns, 1):
             row = translator.translate_turn(t["ru"])
             t.update(raw_tt=row["raw"], tt=row["text"], warnings=row["warnings"], edits=[])
@@ -600,6 +604,10 @@ def render(
 
         scores = scene_scores(resample(mix, RATE, 16000))
         analyze_lines(original, turns, report, stage, scores, source16=source16)
+        if report["voice_mode"] in {"anadil", "anadil_plus"}:
+            from checked_translation import split_long_turns
+
+            split_long_turns(turns)
     roles = None
     if turns and "speaker" in turns[0]:
         from polyphony import enroll

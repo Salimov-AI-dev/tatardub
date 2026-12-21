@@ -9,6 +9,77 @@ from dialogue import candidate, loses_subject, syllables
 from speech_review import normalized, similarity
 
 
+CLAUSE = re.compile(
+    r"^(?:Но|Однако|Зато|Поэтому|Затем|Потом|Если|Когда|Хотя|Впрочем|Ну|И|А|Так|Ведь|Только)\b"
+)
+
+
+def split_long_turns(turns):
+    """Repair missing sentence boundaries before enrollment, keeping word times."""
+    result = []
+    for turn in turns:
+        words = turn.get("words", [])
+        # Rejoin a dangling continuation created by Whisper's duration cap.
+        # Only the tail of a split turn from the same activity channel qualifies.
+        if result and words and not turn.get("separated"):
+            prev = result[-1]
+            if (
+                prev.get("split_clause")
+                and prev.get("speaker") is not None
+                and prev["speaker"] == turn.get("speaker")
+                and 0 <= turn["start"] - prev["end"] <= 0.12
+                and turn["end"] - prev["start"] <= 7
+                and turn["ru"][:1].islower()
+                and not prev["ru"].endswith((".", "?", "!", "…"))
+                and "initial_ru" not in turn
+            ):
+                prev["words"].extend(words)
+                prev["ru"] += " " + turn["ru"]
+                prev["end"] = turn["end"]
+                if "_solo" in turn and "_solo" not in prev:
+                    prev["_solo"] = turn["_solo"]
+                continue
+        length = turn["end"] - turn["start"]
+        cuts = []
+        if length >= 4 and not turn.get("separated") and len(words) >= 5:
+            for j in range(2, len(words) - 1):
+                prev, cur = words[j - 1], words[j]
+                left = prev["end"] - turn["start"]
+                right = turn["end"] - cur["start"]
+                if min(left, right) < 1.1 or cur["start"] < prev["end"] - 0.05:
+                    continue
+                boundary = prev["text"].endswith((".", "?", "!", "…", ";"))
+                if not boundary and not CLAUSE.match(cur["text"]):
+                    continue
+                if not boundary and prev["text"].endswith(",") and length < 7:
+                    continue
+                cuts.append((abs(left - right), j))
+        if not cuts or normalized(" ".join(w["text"] for w in words)) != normalized(turn["ru"]):
+            result.append(turn)
+            continue
+        _, cut = min(cuts)
+        for group, start, end in (
+            (words[:cut], turn["start"], words[cut - 1]["end"]),
+            (words[cut:], words[cut]["start"], turn["end"]),
+        ):
+            part = dict(
+                turn,
+                words=group,
+                start=start,
+                end=end,
+                ru=" ".join(w["text"] for w in group),
+                split_clause=True,
+            )
+            if "_solo" in part:
+                a, b = part.pop("_solo")
+                a, b = max(a, start), min(b, end)
+                if b - a >= 0.18:
+                    part["_solo"] = (a, b)
+            result.append(part)
+    if len(result) <= 100:
+        turns[:] = result
+
+
 def background(turns, i):
     # Avoid carrying dialogue across scene breaks. Include at most two lines either side.
     lines = []
@@ -52,7 +123,20 @@ def reject(ru, tt):
         return "empty"
     if normalized(ru) == normalized(tt) and len(ru.split()) >= 3:
         return "copied_source"
-    if len(re.findall(r"[?!….]+(?:\s|$)", tt)) > max(1, len(re.findall(r"[?!….]+(?:\s|$)", ru))):
+
+    def sentences(text):
+        # Include the last phrase even if ASR omitted its final punctuation.
+        return sum(bool(normalized(s)) for s in re.split(r"[?!….]+(?:\s+|$)", text))
+
+    source = ru.split()
+    implicit = sum(
+        1
+        for j in range(2, len(source))
+        if CLAUSE.match(source[j])
+        and not source[j - 1].endswith((".", "?", "!", "…", ","))
+        and (j < len(source) - 1 or source[j].endswith((",", "!", "?", "…")))
+    )
+    if sentences(tt) > max(1, sentences(ru) + implicit):
         return "extra_sentence"
 
     def repeated(text):
@@ -113,6 +197,10 @@ def copy_risk(turns, i, tt):
     return False
 
 
+class RejectedTranslation(ValueError):
+    """The provider ran successfully but all its previews failed validation."""
+
+
 def translate_line(translator, turns, i):
     ru = turns[i]["ru"]
     if not ru.strip() or len(ru) > 500 or "<|" in ru:
@@ -152,7 +240,8 @@ def translate_line(translator, turns, i):
         return item
     if reserve is not None:
         return reserve
-    raise ValueError(f"Не удалось получить пригодный для озвучки перевод реплики {i + 1}.")
+    turns[i].setdefault("translation_rejections", []).extend(edits)
+    raise RejectedTranslation(f"Не удалось получить пригодный для озвучки перевод реплики {i + 1}.")
 
 
 def compact_long_line(translator, turns, i):
@@ -200,8 +289,27 @@ def compact_long_line(translator, turns, i):
     t["edits"].append("shorter_translation")
 
 
-def translate_dialogue(translator, turns, stage):
+def translate_dialogue(translator, turns, stage, *, backup=None):
+    pending = []
     for i, t in enumerate(turns):
-        t.update(translate_line(translator, turns, i))
-        compact_long_line(translator, turns, i)
-        stage("translate", 65 + round(9 * (i + 1) / len(turns)))
+        try:
+            t.update(translate_line(translator, turns, i))
+        except RejectedTranslation:
+            if backup is None:
+                raise
+            pending.append(i)
+        else:
+            compact_long_line(translator, turns, i)
+        stage("translate", 65 + round(8 * (i + 1) / len(turns)))
+    if pending:
+        # Keep only one llama.cpp process resident at a time.
+        translator.close()
+        alternate = backup()
+        try:
+            for i in pending:
+                turns[i].update(
+                    translate_line(alternate, turns, i), translation_fallback="Hy-MT3-7B"
+                )
+        finally:
+            alternate.close()
+    stage("translate", 74)
