@@ -21,13 +21,38 @@ def playback_match(expected, heard):
     pattern = "[а-яёәөүҗңһ0-9]+"
     target = re.findall(pattern, expected.lower())
     words = re.findall(pattern, heard.lower())
-    if len(words) != len(target):
-        alignment = SequenceMatcher(None, target, words, autojunk=False)
-        for tag, i, j, a, b in alignment.get_opcodes():
-            if tag == "delete":
-                score -= min(0.45, 0.23 * (j - i))
-            elif tag == "insert":
-                score -= min(0.45, 0.20 * (b - a))
+    if target == words or normalized(expected) == normalized(heard):
+        return score
+    protected = {
+        "юк",
+        "түгел",
+        "әйе",
+        "кем",
+        "ни",
+        "нәрсә",
+        "кайда",
+        "кайчан",
+        "ничә",
+        "ничек",
+        "күпме",
+        "беркем",
+        "беркайчан",
+    }
+    if [w for w in target if w in protected] != [w for w in words if w in protected]:
+        score -= 0.28
+    alignment = SequenceMatcher(None, target, words, autojunk=False)
+    for tag, i, j, a, b in alignment.get_opcodes():
+        if tag == "delete":
+            score -= min(0.45, 0.23 * (j - i))
+        elif tag == "insert":
+            score -= min(0.45, 0.20 * (b - a))
+        elif (
+            tag == "replace"
+            and j - i == 1
+            and b - a == 1
+            and max(len(target[i]), len(words[a])) <= 3
+        ):
+            score -= 0.14
     return max(0.0, score)
 
 

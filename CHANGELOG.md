@@ -4,6 +4,8 @@
 
 - Verify Russian words with Qwen3-ASR and Parakeet, including a second acoustic reading for uncertain overlapping speech.
 - Translate with nearby dialogue and retry malformed or suspicious text. Track the optional pinned Hy-MT3 30B download.
+- Compare concise alternatives for dense translations. Reject suspect shortening with a local back-translation check.
+- Retry voice conversion with the same speaker on major changes to short words or pitch range.
 - Check Anadil pronunciation with a Tatar recognizer and preserve the original take when conversion damages diction or pitch variation.
 
 ## Anadil character voices — 2026-12-21

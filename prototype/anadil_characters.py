@@ -182,21 +182,29 @@ def character_audio(original, roles, turns, audio, duration, report, stage, read
         source = original[round(t["start"] * RATE) : round(t["end"] * RATE)]
         if t.get("separated"):
             source = np.empty(0, dtype="f")
-        try:
-            candidate = engine.convert(wave, prompts[role], steps=20, seed=1729 + role)
-            metrics = (
-                review(reader, t.get("spoken_tt", ""), candidate)
-                if np.isfinite(candidate).all() and len(candidate)
-                else {}
-            )
-            issue = conversion_issue(wave, candidate, t, metrics)
-            if issue:
+        for attempt in range(2):
+            t["conversion_attempts"] = attempt + 1
+            try:
+                candidate = engine.convert(
+                    wave, prompts[role], steps=20 + 4 * attempt, seed=1729 + role + attempt * 10000
+                )
+                metrics = (
+                    review(reader, t.get("spoken_tt", ""), candidate)
+                    if np.isfinite(candidate).all() and len(candidate)
+                    else {}
+                )
+                issue = conversion_issue(wave, candidate, t, metrics)
+                if not issue:
+                    wave = candidate
+                    t.update(metrics, voice_model="Anadil + Seed-VC v2")
+                    break
+                if attempt == 0 and issue in {"diction", "flat_pitch"}:
+                    t["conversion_retry"] = issue
+                    continue
                 t["conversion_fallback"] = issue
-            else:
-                wave = candidate
-                t.update(metrics, voice_model="Anadil + Seed-VC v2")
-        except (ValueError, RuntimeError) as exc:
-            t["conversion_fallback"] = type(exc).__name__
+            except (ValueError, RuntimeError) as exc:
+                t["conversion_fallback"] = type(exc).__name__
+            break
         output.append(align(wave, source, t, capacity(turns, i, duration)))
         stage("transfer", 88 + round(7 * (i + 1) / len(turns)))
     return output

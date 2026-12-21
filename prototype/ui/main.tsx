@@ -70,6 +70,8 @@ type Line = {
   timing_warning?: boolean;
   sync_error_ms?: number;
   conversion_fallback?: string;
+  conversion_attempts?: number;
+  warnings?: string[];
   hold?: { vowel: string; applied?: number };
 };
 type VoiceMode = "voxtream" | "classic" | "profile" | "anadil" | "anadil_plus" | "seed";
@@ -771,6 +773,8 @@ function App() {
                   <small>{t.separated && "Одновременно · "}{t.ru}</small>
                   <b lang="tt">{t.tt}</b>
                   {t.initial_ru && <small>До проверки · {t.initial_ru}</small>}
+                  {t.warnings?.includes("possible_russian_word") && <em>В переводе могло остаться русское слово</em>}
+                  {(t.conversion_attempts ?? 0) > 1 && <small>Повторный перенос тембра после проверки речи</small>}
                   {t.emotion && <small>{feelings[t.emotion]} · оценка по оригиналу</small>}
                   {(t.attempts ?? 0) > 1 && <small>Попыток синтеза · {t.attempts}</small>}
                   {t.speech_match !== undefined && t.speech_match < 0.78 && <em>Повторное распознавание расходится с текстом · {t.heard_tt || "слова не распознаны"}</em>}

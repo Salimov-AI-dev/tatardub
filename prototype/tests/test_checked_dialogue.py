@@ -113,6 +113,7 @@ def test_copying_a_verb_or_neighbor_retries_without_context():
     from checked_translation import copy_risk
 
     assert copy_risk(turns, 1, "Мин громко ишетәм.")
+    assert copy_risk([row("Ну, идём.")], 0, "Ну, киттек.")
     assert not copy_risk([row("Вижу Марата.")], 0, "Марата.")
 
 
@@ -127,6 +128,65 @@ def test_invalid_translation_never_reaches_tts():
     assert reject("Смотри!", "Кара! Ул монда!")
     assert reject("Беги!", "Йөгер йөгер йөгер!")
     assert not reject("Беги!", "Йөгер!")
+
+
+@pytest.mark.parametrize(
+    "back,choose",
+    [
+        ("Мы вернёмся домой вечером.", True),
+        ("Мы не вернёмся домой вечером.", False),
+        ("Кто-нибудь видел ключ?", False),
+    ],
+)
+def test_dense_line_can_only_use_safe_shorter_translation(back, choose):
+    from checked_translation import compact_long_line
+
+    t = row("Мы вернёмся домой вечером.")
+    original = "Без бүген кич белән өйгә кайтырбыз."
+    t.update(tt=original, raw_tt=original, edits=[])
+    alt = "Без кичен өйгә кайтырбыз."
+    answers = iter([alt, t["ru"], back])
+    stub = SimpleNamespace(
+        complete=lambda _: {"choices": [{"message": {"content": next(answers)}}]}
+    )
+    compact_long_line(stub, [t], 0)
+    assert t["tt"] == (alt if choose else original)
+    assert t["raw_tt"] == original
+
+
+def test_word_error_hidden_by_character_similarity_retries_same_role(monkeypatch):
+    from anadil_characters import character_audio
+
+    text = "Миңа дөрес юл күрсәт."
+    wrong = "Миңа дөрес юк күрсәт."
+    assert playback_match(text, wrong) < 0.78
+    assert playback_match("Кем килде?", "Кәм килде?") < 0.78
+    voices = []
+
+    class Converter:
+        def prepare(self, ref):
+            return ref
+
+        def convert(self, x, prompt, **kwargs):
+            voices.append(prompt)
+            return x
+
+    monkeypatch.setattr("seed_voice.SeedVoice", Converter)
+    t = dict(speaker=1, start=0, end=1, spoken_tt=text, speech_match=1)
+    heard = iter([wrong, text])
+    wave = np.sin(2 * np.pi * 200 * np.arange(RATE) / RATE).astype("f")
+    character_audio(
+        wave,
+        {1: SimpleNamespace(audio=7)},
+        [t],
+        [wave],
+        1,
+        {},
+        lambda *args: None,
+        SimpleNamespace(read=lambda x: next(heard)),
+    )
+    assert t["conversion_retry"] == "diction" and t["speech_match"] == 1 and voices == [7, 7]
+    assert "conversion_fallback" not in t
 
 
 def test_extra_word_and_lost_intonation():
