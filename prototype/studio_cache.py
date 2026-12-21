@@ -92,6 +92,7 @@ class JobCache:
                         settings,
                         os.getenv("TATARDUB_CPU_ONLY"),
                         os.getenv("TATARDUB_SEED_DML"),
+                        os.getenv("TATARDUB_ANADIL_BATCH"),
                     ]
                 ).encode()
             ).hexdigest()
@@ -158,6 +159,7 @@ class JobCache:
                 record.update(
                     cache_hit="complete",
                     cached_seconds=record.get("cached_seconds", record["elapsed"]),
+                    model_times={},
                     stages={},
                     gpu_seconds=0,
                     peak_rss=0,
@@ -204,7 +206,11 @@ class JobCache:
                             bool(row["review"]),
                         )
                     record.update(
-                        cache_hit="analysis", stages={}, gpu_seconds=0, translator_preloaded=False
+                        cache_hit="analysis",
+                        stages={},
+                        model_times={},
+                        gpu_seconds=0,
+                        translator_preloaded=False,
                     )
                     if "take0" in data and record["voice_mode"] == "anadil_plus":
                         takes = [data[f"take{i}"] for i in range(len(record["turns"]))]

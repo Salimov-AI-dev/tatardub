@@ -583,3 +583,28 @@ footer svg {
 .modelRows { display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px;margin:16px 0; }
 .modelRows progress { height:5px;margin:4px 0; }
 .modelRows small:last-child { color:#e4e9ef; }
+
+.timing {
+  font-variant-numeric: tabular-nums;
+  margin: 14px 0;
+  font-size: 13px;
+}
+.timing summary {
+  color: var(--mint);
+  cursor: pointer;
+  padding: 8px 0;
+}
+.timing div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 5px 12px;
+  margin: 10px 0;
+  overflow-wrap: anywhere;
+}
+.timing progress {
+  grid-column: 1 / -1;
+  width: 100%;
+  margin: 0;
+  height: 5px;
+  accent-color: var(--mint);
+}

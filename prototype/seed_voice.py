@@ -5,12 +5,14 @@ prepared once and kept only for this process. No autoregressive accent conversio
 """
 
 from dataclasses import dataclass
+import hashlib
 import os
 
 import numpy as np
 
 from fetch_seed import ROOT, verify_seed
 from voices import RATE, fbank, resample
+from model_time import measure, observe_session
 
 HOP = 256
 
@@ -28,10 +30,11 @@ def graph(name: str):
         if "DmlExecutionProvider" not in ort.get_available_providers():
             raise ValueError("Для этого эксперимента требуется ONNX Runtime DirectML.")
         providers.insert(0, "DmlExecutionProvider")
-    net = ort.InferenceSession(str(ROOT / f"{name}.onnx"), opts, providers=providers)
+    with measure(f"seed.{name}.load"):
+        net = ort.InferenceSession(str(ROOT / f"{name}.onnx"), opts, providers=providers)
     if net.get_providers()[0] != providers[0]:
         raise ValueError("Выбранный обработчик Seed-VC не запустился.")
-    return net
+    return observe_session(net, "seed." + name)
 
 
 @dataclass(frozen=True)
@@ -54,6 +57,8 @@ class SeedVoice:
         self.bands = np.load(ROOT / "mel_basis.npy", allow_pickle=False)
         self.nets = {key: graph(key) for key in ("content", "regulator", "campplus")}
         self.fallback = None
+        self.features = {}
+        self.feature_hits = 0
         self.resume()
 
     def release(self):
@@ -64,7 +69,8 @@ class SeedVoice:
         self.dml = os.getenv("TATARDUB_SEED_DML") == "1"
         try:
             for key in ("estimator", "vocoder"):
-                self.nets[key] = graph(key)
+                if key not in self.nets:
+                    self.nets[key] = graph(key)
         except Exception as exc:
             if not self.dml:
                 raise
@@ -107,14 +113,23 @@ class SeedVoice:
             self.cpu_retry(exc)
         return self._convert(wave, ref, steps, seed)
 
+    def encoded(self, wave, count):
+        # Cache only the source content. Guidance and style remain role-specific.
+        key = (wave.dtype.str, count, hashlib.sha256(wave.tobytes()).digest())
+        if key in self.features:
+            self.feature_hits += 1
+            return self.features[key]
+        value = self._content(resample(wave, RATE, 16000), count)
+        if sum(v.nbytes for v in self.features.values()) + value.nbytes <= 64 * 1024**2:
+            self.features[key] = value
+        return value
+
     def _convert(self, wave, ref, steps, seed):
         prefix = ref.mel.shape[1]
         count = len(wave) // HOP
         if count + prefix > 30 * (RATE // HOP) or not 4 <= steps <= 50:
             raise ValueError("Проверьте длину контекста и число шагов Seed-VC.")
-        conditions = np.concatenate(
-            (ref.content, self._content(resample(wave, RATE, 16000), count)), axis=1
-        )
+        conditions = np.concatenate((ref.content, self.encoded(wave, count)), axis=1)
         # Guided flow: full prompt, speech content only, unconditional.
         data = np.zeros((3, 80, prefix + count), dtype="f")
         style = np.zeros((3, ref.speaker.size), dtype="f")

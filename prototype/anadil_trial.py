@@ -16,6 +16,7 @@ from fetch_trial import FILES, check, local_path
 from quality_set import check_folder, initialize, read
 from voice_study import save
 from voices import RATE, resample
+from model_time import timed
 
 PARAMETERS = {
     "cfg_value": 2.0,
@@ -28,6 +29,7 @@ RUNTIME = CACHE / "voxcpm-runtime"
 
 
 class Anadil:
+    @timed("anadil.load")
     def __init__(self, *, gpu: bool = False):
         os.environ["HF_HUB_OFFLINE"] = "1"
         os.environ["TRANSFORMERS_OFFLINE"] = "1"
@@ -113,6 +115,7 @@ class Anadil:
         if parked:
             self.torch.cuda.empty_cache()
 
+    @timed("anadil.reference")
     def reference(self, x: np.ndarray) -> dict:
         torch = self.torch
         vae = self.model.audio_vae
@@ -128,17 +131,23 @@ class Anadil:
                 "ref_audio_feat": z.view(vae.latent_dim, -1, patch).permute(1, 2, 0),
             }
 
-    def speak(self, text: str, ref: dict, seed: int) -> np.ndarray:
+    def validate_text(self, text):
         tokens = self.tokenizer.encode(text, add_special_tokens=False)
         if self.tokenizer.decode(tokens) != text:
             raise ValueError("Tokenizer changed the Tatar spelling")
+
+    @timed("anadil.speak")
+    def speak(self, text: str, ref: dict, seed: int) -> np.ndarray:
+        self.validate_text(text)
         self.torch.manual_seed(seed)
         wav, _, features = self.model.generate_with_prompt_cache(
             target_text=text, prompt_cache=ref, **{**PARAMETERS, "inference_timesteps": self.steps}
         )
-        samples = wav.squeeze(0).numpy()
+        return self.samples(wav.squeeze(0).numpy(), len(features))
+
+    def samples(self, samples, length):
         if (
-            len(features) >= PARAMETERS["max_len"]
+            length >= PARAMETERS["max_len"]
             or samples.ndim != 1
             or not np.isfinite(samples).all()
             or len(samples) < 0.12 * self.model.sample_rate

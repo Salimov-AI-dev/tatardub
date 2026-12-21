@@ -5,6 +5,7 @@ import re
 import numpy as np
 from fetch_express import ready, root
 from voices import RATE, resample
+from model_time import timed
 
 
 def normalized(text):
@@ -58,6 +59,7 @@ def playback_match(expected, heard):
 
 def recognize_batch(key, clips, *, retry_empty=False):
     import sherpa_onnx
+    from model_time import measure
 
     folder = root(key)
     cls = sherpa_onnx.OfflineRecognizer
@@ -86,7 +88,8 @@ def recognize_batch(key, clips, *, retry_empty=False):
         for padding in (1600, 4800) if retry_empty and len(clip) >= 16000 else (1600,):
             stream = model.create_stream()
             stream.accept_waveform(16000, np.pad(clip, padding))
-            model.decode_stream(stream)
+            with measure(key + ".decode"):
+                model.decode_stream(stream)
             value = stream.result.text.split("<asr_text>")[-1].strip()
             if re.search("[А-Яа-яЁё]", value) and not re.search(
                 r"<|субтитр|(.{3,})\1{3}", value, re.I
@@ -382,6 +385,7 @@ def analyze_lines(original, turns, report, stage, scores=(), *, source16=None):
 
 
 class TatarReader:
+    @timed("whisper.tt.load")
     def __init__(self):
         import torch
         from transformers import WhisperFeatureExtractor, WhisperForConditionalGeneration
@@ -455,6 +459,7 @@ class TatarReader:
                 self.cache[key] = self.decode(wave)
         return self.cache[key]
 
+    @timed("whisper.tt.decode")
     def decode(self, wave):
         import torch
 

@@ -181,7 +181,7 @@ def character_audio(original, roles, turns, audio, duration, report, stage, read
     for attempt in range(2):
         if not pending:
             break
-        if attempt and hasattr(engine, "resume"):
+        if attempt and hasattr(engine, "resume") and getattr(engine, "dml", True):
             engine.resume()
         candidates = {}
         for index, i in enumerate(pending):
@@ -204,8 +204,16 @@ def character_audio(original, roles, turns, audio, duration, report, stage, read
                 "transfer",
                 88 + attempt * 5 + round((1 if attempt else 4) * (index + 1) / len(pending)),
             )
-        if hasattr(engine, "release"):
-            engine.release()
+        if hasattr(engine, "release") and getattr(engine, "dml", True):
+            # Keep GPU graphs only if the review encoder still has ample headroom.
+            from dub_gpu import memory_mib
+
+            if attempt or (reader is not None and memory_mib() < 6144):
+                engine.release()
+            else:
+                report["seed_graphs_retained"] = True
+        report["seed_content_hits"] = getattr(engine, "feature_hits", 0)
+        stage("review_transfer", 93 if not attempt else 95)
         if hasattr(reader, "accelerate"):
             reader.accelerate(report)
         pending = []

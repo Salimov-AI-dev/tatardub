@@ -24,6 +24,8 @@ from fetch import CACHE, MODELS, SEPARATORS, verify
 from media_ops import assemble, capacity, decode, fit, inspect_clip, match_levels, trim_padding
 from prosody import suggest_hold
 from separation import MIX_RATE, isolate
+from scene_audio import reuse_events
+from model_time import collect, measure, timed, MeasuredASR
 from voices import RATE, OpenVoice, SpeakerEncoder, cluster, fundamental, reference_audio, resample
 
 LAB = Path(__file__).resolve().parents[2] / "tatardub-lab"
@@ -108,7 +110,8 @@ def recognize(
     from dub_gpu import load_whisper
 
     record = report if report is not None else {}
-    model = load_whisper(record)
+    with measure("whisper.ru.load"):
+        model = MeasuredASR(load_whisper(record))
     try:
         return transcribe(model, wave, duration, mixture, report, stage)
     except (RuntimeError, OSError) as exc:
@@ -117,7 +120,9 @@ def recognize(
         record["asr_fallback"] = type(exc).__name__
     del model
     gc.collect()
-    return transcribe(load_whisper(record, cpu=True), wave, duration, mixture, report, stage)
+    with measure("whisper.ru.load"):
+        model = MeasuredASR(load_whisper(record, cpu=True))
+    return transcribe(model, wave, duration, mixture, report, stage)
 
 
 def transcribe(
@@ -320,7 +325,9 @@ def translate_hy(
         from dialogue import compact_sources
 
         compact_sources(folder, turns, report["duration"], report)
-    translator = load_translator(folder, report, preload)
+    with measure("translation.wait"):
+        translator = load_translator(folder, report, preload)
+    translator.complete = timed(report["translator"] + ".generate")(translator.complete)
     try:
         if report.get("voice_mode") == "voxtream":
             from dialogue import translate_scene
@@ -330,7 +337,10 @@ def translate_hy(
             from checked_translation import translate_dialogue
 
             def load_backup():
-                return load_translator(folder, {})
+                with measure("translation.backup_load"):
+                    fallback = load_translator(folder, {})
+                fallback.complete = timed("Hy-MT3-7B.generate")(fallback.complete)
+                return fallback
 
             backup = load_backup if report["translator"] == "Hy-MT3-30B-A3B" else None
             return translate_dialogue(translator, turns, stage, backup=backup)
@@ -414,10 +424,9 @@ def direct_speech(
     report["anadil_steps"] = 16
     prompts = {k: model.reference(p.audio) for k, p in roles.items()}
     audio = []
+    trials = []
     for i, t in enumerate(turns):
         text = normalize_tatar(t["tt"])
-        ref = prompts[t["speaker"]]
-        seed = 1729 + 10 * i
         trial = {"tt": text}
         # A double exclamation has an unambiguous corresponding boundary.
         if t["ru"].count("!") == 2 and text.count("!") == 2 and text.endswith("!"):
@@ -430,7 +439,17 @@ def direct_speech(
                 if left.strip() and right.strip(" !"):
                     trial.update(pause_after=left + "!", pause_s=pause)
                     t["source_pause_s"] = pause
-        while True:
+        trials.append(trial)
+    model.steps = report["anadil_steps"]
+    from anadil_batch import generate_pairs
+
+    paired = generate_pairs(model, trials, prompts, turns, report)
+    for i, (t, trial) in enumerate(zip(turns, trials, strict=True)):
+        text = trial["tt"]
+        ref = prompts[t["speaker"]]
+        seed = 1729 + 10 * i
+        raw = paired.get(i)
+        while raw is None:
             model.steps = report["anadil_steps"]
             try:
                 try:
@@ -613,8 +632,10 @@ def transfer(
     return converted
 
 
-def render(
-    path: Path,
+@reuse_events()
+def render_audio(
+    mix: np.ndarray,
+    stereo: np.ndarray | None,
     folder: Path,
     info: dict,
     report: dict,
@@ -624,20 +645,18 @@ def render(
     source16=None,
     preload=None,
     cache=None,
-) -> None:
+) -> list[np.ndarray]:
     """Run downstream providers on the selected speech and 44.1 kHz stereo bed."""
     duration = info["duration"]
     stage("recognize", 52)
-    mix = decode(path, report["track"], duration)
-    turns = recognize(
-        resample(original, RATE, 16000), duration, resample(mix, RATE, 16000), report, stage
-    )
+    mix16 = resample(mix, RATE, 16000)
+    turns = recognize(resample(original, RATE, 16000), duration, mix16, report, stage)
     if turns and report["voice_mode"] in {"voxtream", "anadil", "anadil_plus"}:
         from speech_review import analyze_lines
 
         from scene_audio import scene_scores
 
-        scores = scene_scores(resample(mix, RATE, 16000))
+        scores = scene_scores(mix16)
         analyze_lines(original, turns, report, stage, scores, source16=source16)
         if report["voice_mode"] in {"anadil", "anadil_plus"}:
             from checked_translation import split_long_turns
@@ -669,9 +688,7 @@ def render(
     }:
         from scene_audio import ambient_mix
 
-        ambient_mix(
-            bed, decode(path, report["track"], duration, 2, rate=MIX_RATE), turns, scores, report
-        )
+        ambient_mix(bed, stereo, turns, scores, report)
     stage("speakers", 63)
     refs = (
         {k: p.audio for k, p in roles.items()}
@@ -696,10 +713,7 @@ def render(
         audio = direct_speech(original, turns, duration, report, stage, roles, cache, bed)
     else:
         audio = converted_speech(original, turns, duration, report, stage, refs, mix, roles)
-    stage("export", 96)
-    assemble(folder, path, info, turns, audio, bed)
-    report.update(status="completed", output_bytes=(folder / "dub.mp4").stat().st_size)
-    stage("done", 100)
+    return audio
 
 
 def converted_speech(
@@ -812,7 +826,7 @@ def run(
     from contextlib import ExitStack
     from dub_gpu import preload_translation
 
-    with memory, ExitStack() as cleanup:
+    with memory, collect(report), ExitStack() as cleanup:
         stage("prepare", 2)
         info = inspect_clip(path)
         choices = [a["index"] for a in info["tracks"]]
@@ -846,6 +860,7 @@ def run(
             if checkpoint:
                 record, original, bed, roles = checkpoint
                 report.update(record)
+                cleanup.enter_context(collect(report))
                 turns = report["turns"]
                 report.update(stage="prepare", progress=2)
                 audio = direct_speech(
@@ -859,9 +874,19 @@ def run(
                 return report
         preload = None
         if voice_mode in {"anadil_plus", "anadil"}:
+            times = report["model_times"]
+            times["translation.preload"] = {"seconds": 0.0, "calls": 0}
 
             def warm():
-                model = preload_translation(folder, voice_mode)
+                # Replace a reserved entry without resizing the dictionary
+                # while the main thread serializes the progress report.
+                started_loading = time.perf_counter()
+                try:
+                    model = preload_translation(folder, voice_mode)
+                finally:
+                    times["translation.preload"] = dict(
+                        seconds=round(time.perf_counter() - started_loading, 6), calls=1
+                    )
                 if model is not None:
                     cleanup.callback(model.close)
                 return model
@@ -876,18 +901,19 @@ def run(
                 continue
             for name, (size, digest) in files.items():
                 verify(CACHE / model.split("/")[-1] / Path(name).name, size, digest)
+        mix = decode(path, track, info["duration"])
+        stereo = None
         if background is None:
             report["background_mode"] = separator
             stage("separate", 5)
-            voice, bed = isolate(
-                decode(path, track, info["duration"], 2, rate=MIX_RATE), separator, chunk
-            )
+            stereo = decode(path, track, info["duration"], 2, rate=MIX_RATE)
+            voice, bed = isolate(stereo, separator, chunk)
             bed, report["background_gain"] = match_levels(voice, bed)
             original = resample(voice, MIX_RATE, RATE)
         else:
             report.update(background_mode="dedicated", background_gain=0.65)
             bed = decode(path, background, info["duration"], 2, rate=MIX_RATE) * 0.65
-            original = decode(path, track, info["duration"])
+            original = mix
         source16 = None
         if voice_mode == "anadil_plus":
             source16 = (
@@ -895,7 +921,13 @@ def run(
                 if background is None
                 else decode(path, track, info["duration"], rate=16000)
             )
-        render(path, folder, info, report, original, bed, stage, source16, preload, cache)
+        audio = render_audio(
+            mix, stereo, folder, info, report, original, bed, stage, source16, preload, cache
+        )
+        stage("export", 96)
+        assemble(folder, path, info, report["turns"], audio, bed)
+        report.update(status="completed", output_bytes=(folder / "dub.mp4").stat().st_size)
+        stage("done", 100)
         if cache and not report.get("large_translation_fallback"):
             cache.complete()
     return report

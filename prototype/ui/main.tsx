@@ -101,6 +101,9 @@ type Progress = {
   meta: Meta;
   status: string;
   stage?: string;
+  stages?: Record<string, number>;
+  model_times?: Record<string, { seconds: number; calls: number }>;
+  paired_turns?: number;
   progress?: number;
   message?: string;
   voice_mode?: VoiceMode;
@@ -152,6 +155,30 @@ async function api(url: string, options: RequestInit = {}) {
     );
   return data;
 }
+function Timing({job}: {job: Progress}) {
+  const rows = Object.entries(job.stages ?? {}).filter(([,s]) => s > 0)
+    .sort((a,b) => b[1] - a[1]);
+  const models = Object.entries(job.model_times ?? {}).sort((a,b) => b[1].seconds - a[1].seconds);
+  if (!rows.length || job.cache_hit === "complete") return null;
+  const seconds = (value: number) => value < 0.1 ? "< 0,1 с" :
+    value.toLocaleString("ru-RU", {minimumFractionDigits: 1, maximumFractionDigits: 1}) + " с";
+  return <details className="timing">
+    <summary>Время обработки по этапам</summary>
+    {rows.map(([stage, time]) => <div key={stage}>
+      <span>{stages[stage] ?? stage}</span><b>{seconds(time)}</b>
+      <progress max={Math.max(time,job.elapsed ?? 0)} value={time} aria-label={stages[stage] ?? stage} />
+    </div>)}
+    {!!job.paired_turns && <small>Реплик в экспериментальном пакетном режиме · {job.paired_turns}</small>}
+    {!!models.length && <details>
+      <summary>Вызовы моделей</summary>
+      <small>Время включает ожидание ответа. Некоторые операции идут одновременно, поэтому их время нельзя складывать.</small>
+      {models.map(([name, row]) => <div key={name}>
+        <span>{name} × {row.calls}</span><b>{seconds(row.seconds)}</b>
+      </div>)}
+    </details>}
+  </details>;
+}
+
 function Devices({job}: {job: Progress}) {
   const device = (name?: string) => name === "cuda" ? "GPU" : name === "cpu" ? "CPU" : "GPU + CPU";
   if (!job.asr_device) return null;
@@ -565,6 +592,7 @@ function App() {
                 )}
                 {job.voice_mode && <p>{modeNames[job.voice_mode]}</p>}
                 <Devices job={job} />
+                <Timing job={job} />
                 {job.voice_mode && job.voice_mode !== "classic" && (
                   <div className="casting">
                     <b>Образцы персонажей</b>

@@ -1,11 +1,25 @@
 """Short ASR recovery windows and conservative non-lexical foreground restoration."""
 
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
 import numpy as np
 from fetch import verify
 from fetch_gpu import EVENTS, EVENT_FILES
 from voices import RATE, resample, session
 from media_ops import MIX_RATE
+
+_event_sessions = ContextVar("event_sessions", default=None)
+
+
+@contextmanager
+def reuse_events():
+    """Keep the CPU YAMNet session for the stem and original mix of one job."""
+    token = _event_sessions.set({})
+    try:
+        yield
+    finally:
+        _event_sessions.reset(token)
 
 
 def windows(left: float, right: float, duration: float):
@@ -73,7 +87,14 @@ def scene_scores(wave):
         return []
     for k, (size, digest) in EVENT_FILES.items():
         verify(EVENTS / k, size, digest)
-    net = session(EVENTS / "yamnet.onnx")
+    path = EVENTS / "yamnet.onnx"
+    sessions = _event_sessions.get()
+    if sessions is None:
+        net = session(path)
+    else:
+        if path not in sessions:
+            sessions[path] = session(path)
+        net = sessions[path]
     scores = net.run(["output_0"], {"waveform": wave.astype("f")})[0]
     return scores
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## Audio worker and performance checks — 2026-12-22
+
+- Keep video upload and MP4 export around an audio-only inference path.
+- Reuse the stereo mix, scene event session and per-turn Seed-VC features within a job.
+- Record model calls and stage durations, separating cached results from new work.
+- Add opt-in paired VoxCPM2 generation with independent stopping, plus offline probes
+  for matched translations, reference voices, CUDA replay and output equivalence.
+
 ## Recover omitted sentence boundaries — 2026-12-22
 
 - Reattach isolated Russian prepositions within the same voice channel and recognize sentence starts before pronouns.

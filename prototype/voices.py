@@ -8,6 +8,7 @@ from scipy.cluster.hierarchy import cut_tree, fcluster, linkage
 from scipy.signal import resample_poly
 
 from fetch import CACHE
+from model_time import measure, observe_session
 
 RATE = 22050
 
@@ -28,7 +29,10 @@ def session(path: Path, *, threads: int = 4, errors_only: bool = False):
         opts.log_severity_level = 3
     opts.inter_op_num_threads = 1
     opts.enable_mem_pattern = False
-    return ort.InferenceSession(str(path), opts, providers=["CPUExecutionProvider"])
+    name = f"onnx.{path.parent.name}/{path.name}"
+    with measure(name + ".load"):
+        net = ort.InferenceSession(str(path), opts, providers=["CPUExecutionProvider"])
+    return observe_session(net, name)
 
 
 def normalize(x: np.ndarray) -> np.ndarray:
