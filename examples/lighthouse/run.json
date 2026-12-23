@@ -1,0 +1,247 @@
+{
+  "duration": 31.0,
+  "voice_mode": "anadil_plus",
+  "asr_model": "faster-whisper-large-v3",
+  "translator": "Hy-MT3-30B-A3B",
+  "anadil_steps": 16,
+  "conversion": "Seed-VC v2",
+  "elapsed": 822.325,
+  "stages": {
+    "prepare": 5.461,
+    "separate": 35.553,
+    "recognize": 41.723,
+    "diarize": 4.43,
+    "second_asr": 50.963,
+    "speakers": 0.062,
+    "translate": 66.778,
+    "references": 0.172,
+    "speech": 251.56,
+    "review": 45.568,
+    "retakes": 82.089,
+    "transfer": 156.705,
+    "review_transfer": 78.996,
+    "export": 2.24
+  },
+  "model_times": {
+    "onnx.uvr-mdx-net-onnx/UVR-MDX-NET-Voc_FT.onnx.load": {
+      "seconds": 0.26069,
+      "calls": 1
+    },
+    "onnx.uvr-mdx-net-onnx/UVR-MDX-NET-Voc_FT.onnx.run": {
+      "seconds": 30.682971,
+      "calls": 8
+    },
+    "whisper.ru.load": {
+      "seconds": 16.694517,
+      "calls": 1
+    },
+    "translation.preload": {
+      "seconds": 62.222051,
+      "calls": 1
+    },
+    "whisper.ru": {
+      "seconds": 24.617087,
+      "calls": 3
+    },
+    "onnx.yamnet-onnx/yamnet.onnx.load": {
+      "seconds": 0.215649,
+      "calls": 2
+    },
+    "onnx.yamnet-onnx/yamnet.onnx.run": {
+      "seconds": 0.187321,
+      "calls": 2
+    },
+    "onnx.Nemotron-3-Diarization-ONNX/embed.onnx.load": {
+      "seconds": 0.014947,
+      "calls": 1
+    },
+    "onnx.Nemotron-3-Diarization-ONNX/embed.onnx.run": {
+      "seconds": 0.003633,
+      "calls": 1
+    },
+    "onnx.Nemotron-3-Diarization-ONNX/step_int8.onnx.load": {
+      "seconds": 3.076569,
+      "calls": 1
+    },
+    "onnx.Nemotron-3-Diarization-ONNX/step_int8.onnx.run": {
+      "seconds": 0.443978,
+      "calls": 1
+    },
+    "qwen.decode": {
+      "seconds": 24.647947,
+      "calls": 12
+    },
+    "parakeet.decode": {
+      "seconds": 0.789024,
+      "calls": 5
+    },
+    "onnx.speaker-models/3dspeaker_speech_eres2netv2_sv_zh-cn_16k-common.onnx.load": {
+      "seconds": 0.42063,
+      "calls": 1
+    },
+    "onnx.speaker-models/3dspeaker_speech_eres2netv2_sv_zh-cn_16k-common.onnx.run": {
+      "seconds": 1.495572,
+      "calls": 15
+    },
+    "translation.wait": {
+      "seconds": 0.000221,
+      "calls": 1
+    },
+    "Hy-MT3-30B-A3B.generate": {
+      "seconds": 63.980732,
+      "calls": 14
+    },
+    "anadil.load": {
+      "seconds": 46.173598,
+      "calls": 1
+    },
+    "whisper.tt.load": {
+      "seconds": 22.193159,
+      "calls": 1
+    },
+    "anadil.reference": {
+      "seconds": 2.802299,
+      "calls": 2
+    },
+    "anadil.speak": {
+      "seconds": 222.507995,
+      "calls": 12
+    },
+    "whisper.tt.decode": {
+      "seconds": 131.026697,
+      "calls": 23
+    },
+    "seed.content.load": {
+      "seconds": 3.659989,
+      "calls": 1
+    },
+    "seed.regulator.load": {
+      "seconds": 0.040434,
+      "calls": 1
+    },
+    "seed.campplus.load": {
+      "seconds": 2.460248,
+      "calls": 1
+    },
+    "seed.estimator.load": {
+      "seconds": 4.953803,
+      "calls": 2
+    },
+    "seed.vocoder.load": {
+      "seconds": 6.156836,
+      "calls": 2
+    },
+    "seed.campplus.run": {
+      "seconds": 0.127636,
+      "calls": 2
+    },
+    "seed.content.run": {
+      "seconds": 4.038949,
+      "calls": 11
+    },
+    "seed.regulator.run": {
+      "seconds": 0.149354,
+      "calls": 11
+    },
+    "seed.estimator.run": {
+      "seconds": 140.12555,
+      "calls": 228
+    },
+    "seed.vocoder.run": {
+      "seconds": 9.002,
+      "calls": 11
+    }
+  },
+  "turns": [
+    {
+      "start": 0.91,
+      "end": 3.61,
+      "speaker": 1,
+      "ru": "Посмотри, на том берегу загорелся огонёк.",
+      "tt": "Кара әле, теге ярда бер утчык кабынып китте.",
+      "audio_end": 3.731,
+      "tempo": 1.151,
+      "conversion_fallback": null
+    },
+    {
+      "start": 5.2,
+      "end": 6.36,
+      "speaker": 2,
+      "ru": "Это старый маяк.",
+      "tt": "Бу — иске маяк.",
+      "audio_end": 6.305,
+      "tempo": 1.298,
+      "conversion_fallback": null
+    },
+    {
+      "start": 6.36,
+      "end": 8.97,
+      "speaker": 2,
+      "ru": "Он показывает кораблям дорогу.",
+      "tt": "Ул корабларга юл күрсәтә.",
+      "audio_end": 8.887,
+      "tempo": 0.8,
+      "conversion_fallback": "diction"
+    },
+    {
+      "start": 10.77,
+      "end": 13.01,
+      "speaker": 1,
+      "ru": "А кто зажигает там свет каждый вечер?",
+      "tt": "Ә анда һәр кичне яктылыкны кем кабыза?",
+      "audio_end": 13.202,
+      "tempo": 1.151,
+      "conversion_fallback": null
+    },
+    {
+      "start": 14.26,
+      "end": 15.22,
+      "speaker": 2,
+      "ru": "Мой дедушка.",
+      "tt": "Минем бабам.",
+      "audio_end": 15.207,
+      "tempo": 1.112,
+      "conversion_fallback": null
+    },
+    {
+      "start": 15.42,
+      "end": 18.33,
+      "speaker": 2,
+      "ru": "Он живёт в маленьком домике у моря.",
+      "tt": "Ул диңгез янындагы кечкенә өйдә яши.",
+      "audio_end": 18.301,
+      "tempo": 1.056,
+      "conversion_fallback": null
+    },
+    {
+      "start": 19.8,
+      "end": 22.82,
+      "speaker": 1,
+      "ru": "Давай завтра отвезём ему пирог с яблоками.",
+      "tt": "Әйдә, иртәгә аңа алмалы пирог алып барырбыз.",
+      "audio_end": 22.801,
+      "tempo": 1.079,
+      "conversion_fallback": null
+    },
+    {
+      "start": 24.2,
+      "end": 25.58,
+      "speaker": 2,
+      "ru": "Хорошая идея.",
+      "tt": "Яхшы фикер.",
+      "audio_end": 25.537,
+      "tempo": 0.871,
+      "conversion_fallback": null
+    },
+    {
+      "start": 25.6,
+      "end": 28.12,
+      "speaker": 2,
+      "ru": "Я возьму с собой горячий чай.",
+      "tt": "Мин үзем белән кайнар чәй алып китәрмен.",
+      "audio_end": 28.095,
+      "tempo": 1.066,
+      "conversion_fallback": null
+    }
+  ]
+}

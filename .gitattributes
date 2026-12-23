@@ -1,1 +1,6 @@
 * text=auto eol=lf
+examples/lighthouse/*.mp4 binary
+examples/lighthouse/*.wav binary
+examples/lighthouse/*.png binary
+examples/lighthouse/*.srt -text
+examples/lighthouse/*.srt whitespace=cr-at-eol

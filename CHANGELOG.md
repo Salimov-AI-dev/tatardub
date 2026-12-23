@@ -1,5 +1,9 @@
 # Changelog
 
+## Снимок pause-0.1.0a3
+
+Разработка приостановлена до появления собственной модели татарской речи. [Как продолжить](docs/RESUME.md) · [Контрольная запись](examples/lighthouse/tatar.mp4). Исполняемый код сохранён на уровне 88ad264.
+
 ## Audio worker and performance checks — 2026-12-22
 
 - Keep video upload and MP4 export around an audio-only inference path.
